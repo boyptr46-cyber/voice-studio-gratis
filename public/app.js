@@ -543,8 +543,11 @@ function speakNextChunk() {
 
   utter.onerror = () => {
     if (!ttsState.active || ttsState.paused) return;
-    ttsState.index += 1;
-    speakNextChunk();
+    ttsState.active = false;
+    $('btnPauseSpeak').disabled = true;
+    $('narrationProgressBox').classList.add('hidden');
+    showToast('Suara browser HP tidak aktif, mengalihkan ke Preview MP3...');
+    $('btnSpeakFreeServer').click();
   };
 
   window.speechSynthesis.speak(utter);
