@@ -259,36 +259,52 @@ app.post('/api/tts/free', async (req, res) => {
   }
 
   const ratePct = Math.round((Number(rate) - 1) * 100);
-  const rateStr = `${ratePct >= 0 ? '+' : ''}${ratePct}%`;
-  const pitchHz = Math.round((Number(pitch) - 1) * 35);
-  const pitchStr = `${pitchHz >= 0 ? '+' : ''}${pitchHz}Hz`;
+  const ttsOptions = {};
+  if (ratePct !== 0) ttsOptions.rate = `${ratePct > 0 ? '+' : ''}${ratePct}%`;
 
   try {
-    const chunks = splitTextForEdgeTts(text.trim(), 1500);
-    const mp3Buffers = [];
+    let finalBuffer = null;
+    let engineLabel = selectedVoice.includes('Gadis') ? 'Gadis' : 'Ardi';
 
-    for (const chunk of chunks) {
-      const tts = new MsEdgeTTS();
-      await tts.setMetadata(selectedVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-      const { audioStream } = tts.toStream(chunk, { rate: rateStr, pitch: pitchStr });
-      const buf = await new Promise((resolve, reject) => {
-        const c = [];
-        audioStream.on('data', (d) => c.push(d));
-        audioStream.on('end', () => resolve(Buffer.concat(c)));
-        audioStream.on('error', reject);
-      });
-      mp3Buffers.push(buf);
+    try {
+      const chunks = splitTextForEdgeTts(text.trim(), 1500);
+      const mp3Buffers = [];
+      for (const chunk of chunks) {
+        const tts = new MsEdgeTTS();
+        await tts.setMetadata(selectedVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+        const { audioStream } = tts.toStream(chunk, Object.keys(ttsOptions).length ? ttsOptions : undefined);
+        const buf = await new Promise((resolve, reject) => {
+          const c = [];
+          audioStream.on('data', (d) => c.push(d));
+          audioStream.on('end', () => resolve(Buffer.concat(c)));
+          audioStream.on('error', reject);
+        });
+        mp3Buffers.push(buf);
+      }
+      finalBuffer = Buffer.concat(mp3Buffers);
+    } catch (edgeErr) {
+      console.warn('Edge TTS fallback ke Google TTS:', edgeErr.message);
+      engineLabel = 'Google ID';
+      const gChunks = splitTextForEdgeTts(text.trim(), 180);
+      const gBuffers = [];
+      for (const gc of gChunks) {
+        const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(gc)}&tl=id&client=tw-ob`;
+        const gRes = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+        if (!gRes.ok) throw new Error(`Fallback TTS error (${gRes.status})`);
+        gBuffers.push(Buffer.from(await gRes.arrayBuffer()));
+      }
+      finalBuffer = Buffer.concat(gBuffers);
     }
 
     const outName = `narasi_gratis_${Date.now()}.mp3`;
     const targetDir = preview ? PREVIEWS_DIR : EXPORTS_DIR;
     const outPath = path.join(targetDir, outName);
-    fs.writeFileSync(outPath, Buffer.concat(mp3Buffers));
+    fs.writeFileSync(outPath, finalBuffer);
 
     const item = {
       id: `exp_${Date.now()}`,
       preview: Boolean(preview),
-      title: `Narasi (${selectedVoice.includes('Gadis') ? 'Gadis' : 'Ardi'} • ${profile ? profile.name : 'Gratis'})`,
+      title: `Narasi (${engineLabel} • ${profile ? profile.name : 'Gratis'})`,
       type: 'free-narration',
       profileName: profile ? profile.name : 'Neural Gratis',
       filename: outName,
