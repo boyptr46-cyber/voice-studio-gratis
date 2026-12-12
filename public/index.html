@@ -238,7 +238,10 @@
         </div>
 
         <div class="card info-card">
-          <h3>Hubungkan AI Worker (Colab / PC)</h3>
+          <div class="label-between" style="margin-bottom: 8px;">
+            <h3 style="margin: 0;">Hubungkan AI Worker (Colab / PC)</h3>
+            <span id="workerCardBadge" class="badge badge-danger">❌ Offline</span>
+          </div>
           <p class="hint">Jalankan <code>Colab_Voice_Worker.ipynb</code> di Google Colab gratis atau <code>worker.py</code> di PC, lalu tempel URL-nya di sini agar langsung bisa kloning suara asli &amp; download WAV.</p>
           <div class="form-row">
             <input id="workerUrlInput" type="text" placeholder="https://xxxx.trycloudflare.com" />

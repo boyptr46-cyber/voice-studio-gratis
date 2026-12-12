@@ -45,18 +45,26 @@ async function checkHealth() {
       $('workerUrlInput').value = data.aiWorkerUrl;
     }
     if (data.aiWorkerOnline) {
-      $('workerStatus').textContent = '● AI Worker (XTTS) Terhubung';
+      $('workerStatus').textContent = '✅ AI Worker Live';
       $('workerStatus').className = 'badge badge-ok';
+      $('workerCardBadge').textContent = '✅ Live (Terhubung)';
+      $('workerCardBadge').className = 'badge badge-ok';
     } else if (data.aiWorkerConfigured) {
-      $('workerStatus').textContent = '○ AI Worker Offline (Mode Browser Aktif)';
-      $('workerStatus').className = 'badge badge-muted';
+      $('workerStatus').textContent = '❌ AI Worker Offline';
+      $('workerStatus').className = 'badge badge-danger';
+      $('workerCardBadge').textContent = '❌ Offline';
+      $('workerCardBadge').className = 'badge badge-danger';
     } else {
-      $('workerStatus').textContent = '○ AI Worker: Mode Browser Gratis';
-      $('workerStatus').className = 'badge badge-muted';
+      $('workerStatus').textContent = '❌ AI Worker Belum Terhubung';
+      $('workerStatus').className = 'badge badge-danger';
+      $('workerCardBadge').textContent = '❌ Belum Terhubung';
+      $('workerCardBadge').className = 'badge badge-danger';
     }
   } catch {
     $('serverStatus').textContent = '● Server Terputus';
     $('serverStatus').className = 'badge badge-muted';
+    $('workerCardBadge').textContent = '❌ Terputus';
+    $('workerCardBadge').className = 'badge badge-danger';
   }
 }
 

@@ -466,3 +466,8 @@ audio {
   background: linear-gradient(90deg, var(--primary), var(--accent));
   transition: width 0.25s ease;
 }
+
+.badge-danger {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.4);
+}

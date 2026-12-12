@@ -3,3 +3,4 @@ uvicorn>=0.30.0
 python-multipart>=0.0.9
 coqui-tts>=0.25.0
 edge-tts>=6.1.12
+gTTS>=2.5.0
