@@ -4,6 +4,7 @@ const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 
 const app = express();
 const PORT = process.env.PORT || 3456;
@@ -180,6 +181,94 @@ app.post('/api/exports', uploadExport.single('audio'), (req, res) => {
   exportsList.unshift(item);
   writeJson(EXPORTS_DB, exportsList);
   res.status(201).json(item);
+});
+
+function splitTextForEdgeTts(text, maxLen = 1500) {
+  const parts = text.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  const chunks = [];
+  let buf = '';
+  for (const p of parts) {
+    if ((buf + '\n' + p).trim().length <= maxLen) {
+      buf = (buf + '\n' + p).trim();
+    } else {
+      if (buf) chunks.push(buf);
+      if (p.length <= maxLen) {
+        buf = p;
+      } else {
+        const sentences = p.match(/[^.!?]+[.!?]*\s*/g) || [p];
+        buf = '';
+        for (const s of sentences) {
+          if ((buf + s).length <= maxLen) buf += s;
+          else {
+            if (buf.trim()) chunks.push(buf.trim());
+            buf = s;
+          }
+        }
+      }
+    }
+  }
+  if (buf.trim()) chunks.push(buf.trim());
+  return chunks;
+}
+
+// Free Server-Side Neural TTS (Indonesian Ardi/Gadis) -> Reliable on Android + Downloadable MP3
+app.post('/api/tts/free', async (req, res) => {
+  const { text, profileId, voiceName, rate = 1.0, pitch = 1.0 } = req.body || {};
+  if (!text || !text.trim()) {
+    return res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
+  }
+
+  const profiles = readJson(PROFILES_DB, []);
+  const profile = profiles.find((p) => p.id === profileId);
+
+  let selectedVoice = voiceName;
+  if (!selectedVoice) {
+    selectedVoice = profile && profile.pitchHz >= 165 ? 'id-ID-GadisNeural' : 'id-ID-ArdiNeural';
+  }
+
+  const ratePct = Math.round((Number(rate) - 1) * 100);
+  const rateStr = `${ratePct >= 0 ? '+' : ''}${ratePct}%`;
+  const pitchHz = Math.round((Number(pitch) - 1) * 35);
+  const pitchStr = `${pitchHz >= 0 ? '+' : ''}${pitchHz}Hz`;
+
+  try {
+    const chunks = splitTextForEdgeTts(text.trim(), 1500);
+    const mp3Buffers = [];
+
+    for (const chunk of chunks) {
+      const tts = new MsEdgeTTS();
+      await tts.setMetadata(selectedVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+      const { audioStream } = tts.toStream(chunk, { rate: rateStr, pitch: pitchStr });
+      const buf = await new Promise((resolve, reject) => {
+        const c = [];
+        audioStream.on('data', (d) => c.push(d));
+        audioStream.on('end', () => resolve(Buffer.concat(c)));
+        audioStream.on('error', reject);
+      });
+      mp3Buffers.push(buf);
+    }
+
+    const outName = `narasi_gratis_${Date.now()}.mp3`;
+    const outPath = path.join(EXPORTS_DIR, outName);
+    fs.writeFileSync(outPath, Buffer.concat(mp3Buffers));
+
+    const exportsList = readJson(EXPORTS_DB, []);
+    const item = {
+      id: `exp_${Date.now()}`,
+      title: `Narasi (${selectedVoice.includes('Gadis') ? 'Gadis' : 'Ardi'} • ${profile ? profile.name : 'Gratis'})`,
+      type: 'free-narration',
+      profileName: profile ? profile.name : 'Neural Gratis',
+      filename: outName,
+      audioUrl: `/uploads/exports/${outName}`,
+      createdAt: new Date().toISOString()
+    };
+    exportsList.unshift(item);
+    writeJson(EXPORTS_DB, exportsList);
+
+    res.json(item);
+  } catch (err) {
+    res.status(500).json({ error: `Gagal membuat audio TTS: ${err.message}` });
+  }
 });
 
 // AI Voice Cloning Proxy (Optional Free Python Worker: XTTS-v2 / F5-TTS)

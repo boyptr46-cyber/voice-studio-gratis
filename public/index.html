@@ -105,9 +105,18 @@
                 <select id="narratorProfile"></select>
               </div>
               <div>
-                <label for="browserVoiceSelect">Suara Sistem (Mode Browser)</label>
-                <select id="browserVoiceSelect"></select>
+                <label for="neuralVoiceSelect">Suara Neural Gratis (Audio MP3)</label>
+                <select id="neuralVoiceSelect">
+                  <option value="">Otomatis (Sesuai Pitch Profil)</option>
+                  <option value="id-ID-ArdiNeural">Ardi — Pria Indonesia (Natural)</option>
+                  <option value="id-ID-GadisNeural">Gadis — Wanita Indonesia (Natural)</option>
+                </select>
               </div>
+            </div>
+
+            <div class="form-row">
+              <label for="browserVoiceSelect">Suara Sistem HP (Fallback Browser)</label>
+              <select id="browserVoiceSelect"></select>
             </div>
 
             <div class="form-row">
@@ -116,7 +125,7 @@
                 <button id="btnSampleText" class="btn-link" type="button">Isi Contoh Naskah</button>
               </div>
               <textarea id="narrationText" rows="6" placeholder="Tempelkan naskah panjang (hingga puluhan ribu kata / 1 jam)...">Selamat datang di Studio Suara Buatan. Sistem ini dirancang menggunakan Node.js secara gratis untuk merekam suara, membacakan narasi, dan memproduksi musik.</textarea>
-              <div id="narrationStats" class="narration-stats">0 kata • Estimasi durasi ~0 menit (Mode Auto-Chunking aktif)</div>
+              <div id="narrationStats" class="narration-stats">0 kata • Estimasi durasi ~0 menit (Auto-Chunking aktif)</div>
             </div>
 
             <div class="sliders-row">
@@ -131,10 +140,11 @@
             </div>
 
             <div class="action-row">
-              <button id="btnSpeakBrowser" class="btn btn-primary">▶ Bacakan (Auto-Chunk Gratis)</button>
+              <button id="btnSpeakFreeServer" class="btn btn-primary">🔊 Buat &amp; Putar Audio MP3 (Gratis)</button>
+              <button id="btnSpeakBrowser" class="btn btn-outline">▶ Bacakan (Browser)</button>
               <button id="btnPauseSpeak" class="btn btn-outline" disabled>⏸ Jeda</button>
               <button id="btnStopSpeak" class="btn btn-secondary">■ Stop</button>
-              <button id="btnNarrateAI" class="btn btn-accent">🤖 Generate AI Voice Clone (Worker)</button>
+              <button id="btnNarrateAI" class="btn btn-accent">🤖 AI Voice Clone (Colab/PC)</button>
             </div>
 
             <div id="narrationProgressBox" class="progress-box hidden">

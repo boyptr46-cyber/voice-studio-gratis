@@ -559,6 +559,43 @@ $('btnSampleText').addEventListener('click', () => {
   updateNarrationStats();
 });
 
+$('btnSpeakFreeServer').addEventListener('click', async () => {
+  const text = $('narrationText').value.trim();
+  if (!text) return showToast('Masukkan teks narasi terlebih dahulu.');
+
+  const profileId = $('narratorProfile').value;
+  const voiceName = $('neuralVoiceSelect').value;
+  const rate = Number($('ttsRate').value) || 1.0;
+  const pitch = Number($('ttsPitch').value) || 1.0;
+  const box = $('aiNarrateResult');
+  const btn = $('btnSpeakFreeServer');
+
+  btn.disabled = true;
+  btn.textContent = '⏳ Membuat Audio...';
+  box.classList.remove('hidden');
+  box.innerHTML = '⏳ Sedang membuat audio narasi (Neural Gratis)...';
+
+  try {
+    const res = await fetch('/api/tts/free', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, profileId, voiceName, rate, pitch })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      box.innerHTML = `<strong>Gagal:</strong> ${escapeHtml(data.error || 'Terjadi kesalahan')}`;
+      return;
+    }
+    box.innerHTML = `<div class="label-between"><strong>Siap Diputar! (${escapeHtml(data.title)})</strong><a class="btn-link" href="${data.audioUrl}" download="${data.filename}">⬇ Download MP3</a></div><audio controls autoplay src="${data.audioUrl}" style="margin-top:8px;"></audio>`;
+    await loadExports();
+  } catch (err) {
+    box.innerHTML = `Gagal memproses: ${escapeHtml(err.message)}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🔊 Buat & Putar Audio MP3 (Gratis)';
+  }
+});
+
 $('btnSpeakBrowser').addEventListener('click', () => {
   if (!('speechSynthesis' in window)) {
     showToast('Browser ini tidak mendukung Web Speech API.');
@@ -567,7 +604,9 @@ $('btnSpeakBrowser').addEventListener('click', () => {
   const text = $('narrationText').value.trim();
   if (!text) return showToast('Masukkan teks narasi terlebih dahulu.');
 
-  window.speechSynthesis.cancel();
+  const wasActive = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+  if (wasActive) window.speechSynthesis.cancel();
+
   ttsState.chunks = splitTextIntoChunks(text);
   ttsState.index = 0;
   ttsState.active = true;
@@ -576,7 +615,7 @@ $('btnSpeakBrowser').addEventListener('click', () => {
   $('narrationProgressBox').classList.remove('hidden');
   $('btnPauseSpeak').disabled = false;
   $('btnPauseSpeak').textContent = '⏸ Jeda';
-  speakNextChunk();
+  setTimeout(() => speakNextChunk(), wasActive ? 90 : 0);
 });
 
 $('btnPauseSpeak').addEventListener('click', () => {
