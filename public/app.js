@@ -41,8 +41,11 @@ async function checkHealth() {
     const res = await fetch('/api/health');
     const data = await res.json();
     $('serverStatus').textContent = '● Server Node.js Aktif';
+    if (data.aiWorkerUrl && !$('workerUrlInput').value) {
+      $('workerUrlInput').value = data.aiWorkerUrl;
+    }
     if (data.aiWorkerOnline) {
-      $('workerStatus').textContent = '● AI Worker (XTTS/RVC) Terhubung';
+      $('workerStatus').textContent = '● AI Worker (XTTS) Terhubung';
       $('workerStatus').className = 'badge badge-ok';
     } else if (data.aiWorkerConfigured) {
       $('workerStatus').textContent = '○ AI Worker Offline (Mode Browser Aktif)';
@@ -56,6 +59,36 @@ async function checkHealth() {
     $('serverStatus').className = 'badge badge-muted';
   }
 }
+
+$('btnConnectWorker').addEventListener('click', async () => {
+  const url = $('workerUrlInput').value.trim();
+  const btn = $('btnConnectWorker');
+  btn.disabled = true;
+  btn.textContent = 'Menghubungkan...';
+  try {
+    const res = await fetch('/api/config/worker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Gagal menyimpan URL Worker.');
+    } else if (data.aiWorkerOnline) {
+      showToast('AI Worker terhubung! Sekarang bisa kloning suara asli.');
+    } else if (url) {
+      showToast('URL disimpan, tapi worker belum merespons. Pastikan Colab/PC sedang berjalan.');
+    } else {
+      showToast('Koneksi AI Worker dihapus (kembali ke Mode Browser Gratis).');
+    }
+    await checkHealth();
+  } catch (err) {
+    showToast(`Gagal: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🔌 Hubungkan AI Worker';
+  }
+});
 
 // Load Profiles & Exports
 async function loadProfiles() {
@@ -348,6 +381,18 @@ $('btnDemoSample').addEventListener('click', async () => {
   showToast('Sampel demo berhasil dibuat!');
 });
 
+const SAMPLE_PROMPTS = [
+  'Halo, ini adalah sampel suara saya untuk studio buatan. Saya berbicara dengan nada yang tenang, jelas, dan alami. Hari ini cuacanya cerah, dan saya siap membuat narasi maupun musik menggunakan suara saya sendiri.',
+  'Selamat malam semuanya. Di episode kali ini, kita akan membahas bagaimana teknologi kecerdasan buatan bisa membantu kita membuat konten audio dan musik dengan lebih cepat dan kreatif.',
+  'Satu, dua, tiga, tes vokal. Suara rendah, nada sedang, dan intonasi tinggi semuanya terdengar jernih. Jangan lupa tersenyum saat berbicara agar warna suara terdengar hangat.'
+];
+let promptIdx = 0;
+
+$('btnNextPrompt').addEventListener('click', () => {
+  promptIdx = (promptIdx + 1) % SAMPLE_PROMPTS.length;
+  $('readingPromptText').value = SAMPLE_PROMPTS[promptIdx];
+});
+
 $('btnSaveProfile').addEventListener('click', async () => {
   if (!state.pendingBlob) return;
   const form = new FormData();
@@ -355,6 +400,7 @@ $('btnSaveProfile').addEventListener('click', async () => {
   form.append('pitchHz', state.pendingMeta.pitchHz);
   form.append('voiceType', state.pendingMeta.voiceType);
   form.append('duration', state.pendingMeta.duration);
+  form.append('referenceText', $('readingPromptText').value.trim());
   form.append('audio', state.pendingBlob, 'voice_sample.wav');
 
   const res = await fetch('/api/profiles', { method: 'POST', body: form });
@@ -576,7 +622,7 @@ $('btnNarrateAI').addEventListener('click', async () => {
       box.innerHTML = `<strong>Mode AI Worker belum aktif:</strong> ${escapeHtml(data.error)}<br><small>${escapeHtml(data.hint || '')}</small>`;
       return;
     }
-    box.innerHTML = `<strong>Berhasil!</strong><audio controls src="${data.audioUrl}"></audio>`;
+    box.innerHTML = `<div class="label-between"><strong>Berhasil! (Suara Kloning AI)</strong><a class="btn-link" href="${data.audioUrl}" download="${data.filename}">⬇ Download WAV</a></div><audio controls src="${data.audioUrl}" style="margin-top:8px;"></audio>`;
     await loadExports();
   } catch (err) {
     box.innerHTML = `Gagal memproses: ${escapeHtml(err.message)}`;
@@ -803,7 +849,7 @@ $('btnRunAICover').addEventListener('click', async () => {
       box.innerHTML = `<strong>Mode AI Worker belum aktif:</strong> ${escapeHtml(data.error)}<br><small>${escapeHtml(data.hint || '')}</small>`;
       return;
     }
-    box.innerHTML = `<strong>Berhasil!</strong><audio controls src="${data.audioUrl}"></audio>`;
+    box.innerHTML = `<div class="label-between"><strong>Berhasil! (AI Cover)</strong><a class="btn-link" href="${data.audioUrl}" download="${data.filename}">⬇ Download WAV</a></div><audio controls src="${data.audioUrl}" style="margin-top:8px;"></audio>`;
     await loadExports();
   } catch (err) {
     box.innerHTML = `Gagal: ${escapeHtml(err.message)}`;

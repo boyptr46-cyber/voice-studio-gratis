@@ -7,7 +7,7 @@ const fs = require('fs');
 
 const app = express();
 const PORT = process.env.PORT || 3456;
-const AI_WORKER_URL = (process.env.AI_WORKER_URL || '').replace(/\/$/, '');
+let aiWorkerUrl = (process.env.AI_WORKER_URL || '').replace(/\/$/, '');
 
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const PROFILES_DIR = path.join(UPLOADS_DIR, 'profiles');
@@ -63,11 +63,11 @@ app.get('/api/health', async (req, res) => {
   let workerOnline = false;
   let workerInfo = null;
 
-  if (AI_WORKER_URL) {
+  if (aiWorkerUrl) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
-      const r = await fetch(`${AI_WORKER_URL}/health`, { signal: controller.signal });
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const r = await fetch(`${aiWorkerUrl}/health`, { signal: controller.signal });
       clearTimeout(timer);
       if (r.ok) {
         workerOnline = true;
@@ -81,10 +81,32 @@ app.get('/api/health', async (req, res) => {
   res.json({
     status: 'ok',
     server: 'Node.js Voice & Music Studio (Gratis Edition)',
-    aiWorkerConfigured: Boolean(AI_WORKER_URL),
+    aiWorkerConfigured: Boolean(aiWorkerUrl),
+    aiWorkerUrl,
     aiWorkerOnline: workerOnline,
     aiWorkerInfo: workerInfo
   });
+});
+
+app.post('/api/config/worker', async (req, res) => {
+  const url = String(req.body?.url || '').trim().replace(/\/$/, '');
+  if (url && !/^https?:\/\//i.test(url)) {
+    return res.status(400).json({ error: 'URL harus diawali http:// atau https://' });
+  }
+  aiWorkerUrl = url;
+  let online = false;
+  if (aiWorkerUrl) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const r = await fetch(`${aiWorkerUrl}/health`, { signal: controller.signal });
+      clearTimeout(timer);
+      online = r.ok;
+    } catch {
+      online = false;
+    }
+  }
+  res.json({ aiWorkerUrl, aiWorkerOnline: online });
 });
 
 // Voice Profiles CRUD
@@ -105,6 +127,7 @@ app.post('/api/profiles', uploadProfile.single('audio'), (req, res) => {
     pitchHz: Number(req.body.pitchHz) || 145,
     voiceType: req.body.voiceType || 'Natural',
     duration: Number(req.body.duration) || 0,
+    referenceText: (req.body.referenceText || '').trim(),
     filename: req.file.filename,
     audioUrl: `/uploads/profiles/${req.file.filename}`,
     createdAt: new Date().toISOString()
@@ -165,10 +188,10 @@ app.post('/api/ai/narrate', async (req, res) => {
   if (!text || !text.trim()) {
     return res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
   }
-  if (!AI_WORKER_URL) {
+  if (!aiWorkerUrl) {
     return res.status(503).json({
-      error: 'AI_WORKER_URL belum diatur.',
-      hint: 'Gunakan Mode Studio Browser Gratis di tab ini, atau jalankan python_worker/worker.py (gratis di PC/Google Colab) lalu isi AI_WORKER_URL di .env.'
+      error: 'aiWorkerUrl belum diatur.',
+      hint: 'Gunakan Mode Studio Browser Gratis di tab ini, atau jalankan python_worker/worker.py (gratis di PC/Google Colab) lalu isi aiWorkerUrl di .env.'
     });
   }
 
@@ -190,7 +213,7 @@ app.post('/api/ai/narrate', async (req, res) => {
     formData.append('language', language);
     formData.append('speaker_wav', new Blob([fileBuffer]), profile.filename);
 
-    const workerRes = await fetch(`${AI_WORKER_URL}/narrate`, {
+    const workerRes = await fetch(`${aiWorkerUrl}/narrate`, {
       method: 'POST',
       body: formData
     });
@@ -226,9 +249,9 @@ app.post('/api/ai/narrate', async (req, res) => {
 
 // AI Music Cover Proxy (Optional Free Python Worker: RVC)
 app.post('/api/ai/cover', uploadMemory.single('song'), async (req, res) => {
-  if (!AI_WORKER_URL) {
+  if (!aiWorkerUrl) {
     return res.status(503).json({
-      error: 'AI_WORKER_URL belum diatur.',
+      error: 'aiWorkerUrl belum diatur.',
       hint: 'Gunakan Mixer Studio Gratis di tab ini, atau hubungkan python_worker/worker.py untuk konversi vokal AI (RVC).'
     });
   }
@@ -249,7 +272,7 @@ app.post('/api/ai/cover', uploadMemory.single('song'), async (req, res) => {
     formData.append('song', new Blob([req.file.buffer]), req.file.originalname);
     formData.append('speaker_wav', new Blob([profileBuffer]), profile.filename);
 
-    const workerRes = await fetch(`${AI_WORKER_URL}/cover`, {
+    const workerRes = await fetch(`${aiWorkerUrl}/cover`, {
       method: 'POST',
       body: formData
     });
@@ -285,9 +308,9 @@ app.post('/api/ai/cover', uploadMemory.single('song'), async (req, res) => {
 
 app.listen(PORT, () => {
   console.log(`🎙️ Voice & Music Studio (Gratis) berjalan di http://localhost:${PORT}`);
-  if (AI_WORKER_URL) {
-    console.log(`🤖 AI Worker terhubung ke: ${AI_WORKER_URL}`);
+  if (aiWorkerUrl) {
+    console.log(`🤖 AI Worker terhubung ke: ${aiWorkerUrl}`);
   } else {
-    console.log(`💡 Mode 100% Gratis Browser/Node.js aktif. (AI_WORKER_URL opsional untuk XTTS-v2/RVC)`);
+    console.log(`💡 Mode 100% Gratis Browser/Node.js aktif. (aiWorkerUrl opsional untuk XTTS-v2/RVC)`);
   }
 });
