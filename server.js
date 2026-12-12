@@ -13,11 +13,13 @@ let aiWorkerUrl = (process.env.AI_WORKER_URL || '').replace(/\/$/, '');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const PROFILES_DIR = path.join(UPLOADS_DIR, 'profiles');
 const EXPORTS_DIR = path.join(UPLOADS_DIR, 'exports');
+const PREVIEWS_DIR = path.join(UPLOADS_DIR, 'previews');
 const PROFILES_DB = path.join(UPLOADS_DIR, 'profiles.json');
 const EXPORTS_DB = path.join(UPLOADS_DIR, 'exports.json');
 
 fs.mkdirSync(PROFILES_DIR, { recursive: true });
 fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+fs.mkdirSync(PREVIEWS_DIR, { recursive: true });
 
 function readJson(filePath, fallback = []) {
   try {
@@ -211,9 +213,39 @@ function splitTextForEdgeTts(text, maxLen = 1500) {
   return chunks;
 }
 
-// Free Server-Side Neural TTS (Indonesian Ardi/Gadis) -> Reliable on Android + Downloadable MP3
+// Confirm & save a previewed audio file to Exports
+app.post('/api/exports/confirm', (req, res) => {
+  const { filename, title, type = 'free-narration', profileName = '-' } = req.body || {};
+  if (!filename) {
+    return res.status(400).json({ error: 'Nama file preview tidak ditemukan.' });
+  }
+  const safeFile = path.basename(filename);
+  const srcPath = path.join(PREVIEWS_DIR, safeFile);
+  if (!fs.existsSync(srcPath)) {
+    return res.status(404).json({ error: 'File preview sudah kedaluwarsa, silakan buat preview ulang.' });
+  }
+
+  const destPath = path.join(EXPORTS_DIR, safeFile);
+  fs.renameSync(srcPath, destPath);
+
+  const exportsList = readJson(EXPORTS_DB, []);
+  const item = {
+    id: `exp_${Date.now()}`,
+    title: (title || 'Hasil Narasi').trim(),
+    type,
+    profileName,
+    filename: safeFile,
+    audioUrl: `/uploads/exports/${safeFile}`,
+    createdAt: new Date().toISOString()
+  };
+  exportsList.unshift(item);
+  writeJson(EXPORTS_DB, exportsList);
+  res.status(201).json(item);
+});
+
+// Free Server-Side Neural TTS (Indonesian Ardi/Gadis) -> Preview first, then confirm to download
 app.post('/api/tts/free', async (req, res) => {
-  const { text, profileId, voiceName, rate = 1.0, pitch = 1.0 } = req.body || {};
+  const { text, profileId, voiceName, rate = 1.0, pitch = 1.0, preview = true } = req.body || {};
   if (!text || !text.trim()) {
     return res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
   }
@@ -249,21 +281,26 @@ app.post('/api/tts/free', async (req, res) => {
     }
 
     const outName = `narasi_gratis_${Date.now()}.mp3`;
-    const outPath = path.join(EXPORTS_DIR, outName);
+    const targetDir = preview ? PREVIEWS_DIR : EXPORTS_DIR;
+    const outPath = path.join(targetDir, outName);
     fs.writeFileSync(outPath, Buffer.concat(mp3Buffers));
 
-    const exportsList = readJson(EXPORTS_DB, []);
     const item = {
       id: `exp_${Date.now()}`,
+      preview: Boolean(preview),
       title: `Narasi (${selectedVoice.includes('Gadis') ? 'Gadis' : 'Ardi'} • ${profile ? profile.name : 'Gratis'})`,
       type: 'free-narration',
       profileName: profile ? profile.name : 'Neural Gratis',
       filename: outName,
-      audioUrl: `/uploads/exports/${outName}`,
+      audioUrl: `/uploads/${preview ? 'previews' : 'exports'}/${outName}`,
       createdAt: new Date().toISOString()
     };
-    exportsList.unshift(item);
-    writeJson(EXPORTS_DB, exportsList);
+
+    if (!preview) {
+      const exportsList = readJson(EXPORTS_DB, []);
+      exportsList.unshift(item);
+      writeJson(EXPORTS_DB, exportsList);
+    }
 
     res.json(item);
   } catch (err) {
@@ -273,7 +310,7 @@ app.post('/api/tts/free', async (req, res) => {
 
 // AI Voice Cloning Proxy (Optional Free Python Worker: XTTS-v2 / F5-TTS)
 app.post('/api/ai/narrate', async (req, res) => {
-  const { profileId, text, language = 'id' } = req.body || {};
+  const { profileId, text, language = 'id', preview = true } = req.body || {};
   if (!text || !text.trim()) {
     return res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
   }
@@ -314,21 +351,26 @@ app.post('/api/ai/narrate', async (req, res) => {
 
     const arrayBuffer = await workerRes.arrayBuffer();
     const outName = `ai_narration_${Date.now()}.wav`;
-    const outPath = path.join(EXPORTS_DIR, outName);
+    const targetDir = preview ? PREVIEWS_DIR : EXPORTS_DIR;
+    const outPath = path.join(targetDir, outName);
     fs.writeFileSync(outPath, Buffer.from(arrayBuffer));
 
-    const exportsList = readJson(EXPORTS_DB, []);
     const item = {
       id: `exp_${Date.now()}`,
+      preview: Boolean(preview),
       title: `AI Narasi (${profile.name})`,
       type: 'ai-narration',
       profileName: profile.name,
       filename: outName,
-      audioUrl: `/uploads/exports/${outName}`,
+      audioUrl: `/uploads/${preview ? 'previews' : 'exports'}/${outName}`,
       createdAt: new Date().toISOString()
     };
-    exportsList.unshift(item);
-    writeJson(EXPORTS_DB, exportsList);
+
+    if (!preview) {
+      const exportsList = readJson(EXPORTS_DB, []);
+      exportsList.unshift(item);
+      writeJson(EXPORTS_DB, exportsList);
+    }
 
     res.json(item);
   } catch (err) {

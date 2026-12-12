@@ -559,6 +559,59 @@ $('btnSampleText').addEventListener('click', () => {
   updateNarrationStats();
 });
 
+function renderNarrationPreview(data) {
+  const box = $('aiNarrateResult');
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div class="label-between">
+      <strong>🎧 Review Preview (${escapeHtml(data.title)})</strong>
+    </div>
+    <p class="hint" style="margin:6px 0 8px;">Dengarkan dulu hasilnya. Jika pitch atau kecepatan kurang pas, ubah slider di atas lalu klik Preview lagi.</p>
+    <audio controls autoplay src="${data.audioUrl}" style="margin-bottom:10px;"></audio>
+    <div class="action-row">
+      <button id="btnConfirmNarration" class="btn btn-primary" type="button">✅ Fixkan &amp; Simpan untuk Download</button>
+    </div>
+  `;
+
+  $('btnConfirmNarration').addEventListener('click', async () => {
+    const confirmBtn = $('btnConfirmNarration');
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Menyimpan...';
+    try {
+      const res = await fetch('/api/exports/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: data.filename,
+          title: data.title,
+          type: data.type,
+          profileName: data.profileName
+        })
+      });
+      const saved = await res.json();
+      if (!res.ok) {
+        showToast(saved.error || 'Gagal menyimpan.');
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = '✅ Fixkan & Simpan untuk Download';
+        return;
+      }
+      box.innerHTML = `
+        <div class="label-between">
+          <strong>✅ Tersimpan (${escapeHtml(saved.title)})</strong>
+          <a class="btn-link" href="${saved.audioUrl}" download="${saved.filename}">⬇ Download Audio</a>
+        </div>
+        <audio controls src="${saved.audioUrl}" style="margin-top:8px;"></audio>
+      `;
+      showToast('Narasi difixkan dan siap di-download!');
+      await loadExports();
+    } catch (err) {
+      showToast(`Gagal: ${err.message}`);
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = '✅ Fixkan & Simpan untuk Download';
+    }
+  });
+}
+
 $('btnSpeakFreeServer').addEventListener('click', async () => {
   const text = $('narrationText').value.trim();
   if (!text) return showToast('Masukkan teks narasi terlebih dahulu.');
@@ -571,28 +624,27 @@ $('btnSpeakFreeServer').addEventListener('click', async () => {
   const btn = $('btnSpeakFreeServer');
 
   btn.disabled = true;
-  btn.textContent = '⏳ Membuat Audio...';
+  btn.textContent = '⏳ Membuat Preview...';
   box.classList.remove('hidden');
-  box.innerHTML = '⏳ Sedang membuat audio narasi (Neural Gratis)...';
+  box.innerHTML = '⏳ Sedang membuat audio preview (Neural Gratis)...';
 
   try {
     const res = await fetch('/api/tts/free', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, profileId, voiceName, rate, pitch })
+      body: JSON.stringify({ text, profileId, voiceName, rate, pitch, preview: true })
     });
     const data = await res.json();
     if (!res.ok) {
       box.innerHTML = `<strong>Gagal:</strong> ${escapeHtml(data.error || 'Terjadi kesalahan')}`;
       return;
     }
-    box.innerHTML = `<div class="label-between"><strong>Siap Diputar! (${escapeHtml(data.title)})</strong><a class="btn-link" href="${data.audioUrl}" download="${data.filename}">⬇ Download MP3</a></div><audio controls autoplay src="${data.audioUrl}" style="margin-top:8px;"></audio>`;
-    await loadExports();
+    renderNarrationPreview(data);
   } catch (err) {
     box.innerHTML = `Gagal memproses: ${escapeHtml(err.message)}`;
   } finally {
     btn.disabled = false;
-    btn.textContent = '🔊 Buat & Putar Audio MP3 (Gratis)';
+    btn.textContent = '🔊 Preview Narasi MP3 (Cek Suara)';
   }
 });
 
@@ -654,15 +706,14 @@ $('btnNarrateAI').addEventListener('click', async () => {
     const res = await fetch('/api/ai/narrate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profileId, text, language: 'id' })
+      body: JSON.stringify({ profileId, text, language: 'id', preview: true })
     });
     const data = await res.json();
     if (!res.ok) {
       box.innerHTML = `<strong>Mode AI Worker belum aktif:</strong> ${escapeHtml(data.error)}<br><small>${escapeHtml(data.hint || '')}</small>`;
       return;
     }
-    box.innerHTML = `<div class="label-between"><strong>Berhasil! (Suara Kloning AI)</strong><a class="btn-link" href="${data.audioUrl}" download="${data.filename}">⬇ Download WAV</a></div><audio controls src="${data.audioUrl}" style="margin-top:8px;"></audio>`;
-    await loadExports();
+    renderNarrationPreview(data);
   } catch (err) {
     box.innerHTML = `Gagal memproses: ${escapeHtml(err.message)}`;
   }
