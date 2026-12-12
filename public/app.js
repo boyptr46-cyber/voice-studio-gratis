@@ -1,0 +1,858 @@
+const state = {
+  profiles: [],
+  exports: [],
+  pendingBlob: null,
+  pendingMeta: { pitchHz: 145, voiceType: 'Natural', duration: 0 },
+  mediaRecorder: null,
+  recordedChunks: [],
+  recordTimerId: null,
+  recordStartMs: 0,
+  analyserNode: null,
+  animFrameId: null,
+  activeStream: null,
+  mixCtx: null,
+  mixPlaying: false,
+  mixStopTimeout: null
+};
+
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => el.classList.add('hidden'), 3500);
+}
+
+// Tabs
+document.querySelectorAll('.tab-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+    btn.classList.add('active');
+    $(btn.dataset.tab).classList.add('active');
+  });
+});
+
+// Server & Worker Health
+async function checkHealth() {
+  try {
+    const res = await fetch('/api/health');
+    const data = await res.json();
+    $('serverStatus').textContent = '● Server Node.js Aktif';
+    if (data.aiWorkerOnline) {
+      $('workerStatus').textContent = '● AI Worker (XTTS/RVC) Terhubung';
+      $('workerStatus').className = 'badge badge-ok';
+    } else if (data.aiWorkerConfigured) {
+      $('workerStatus').textContent = '○ AI Worker Offline (Mode Browser Aktif)';
+      $('workerStatus').className = 'badge badge-muted';
+    } else {
+      $('workerStatus').textContent = '○ AI Worker: Mode Browser Gratis';
+      $('workerStatus').className = 'badge badge-muted';
+    }
+  } catch {
+    $('serverStatus').textContent = '● Server Terputus';
+    $('serverStatus').className = 'badge badge-muted';
+  }
+}
+
+// Load Profiles & Exports
+async function loadProfiles() {
+  const res = await fetch('/api/profiles');
+  state.profiles = await res.json();
+  renderProfiles();
+}
+
+async function loadExports() {
+  const res = await fetch('/api/exports');
+  state.exports = await res.json();
+  renderExports();
+}
+
+function renderProfiles() {
+  const list = $('profilesList');
+  const navSelect = $('narratorProfile');
+  const musSelect = $('musicProfile');
+
+  if (!state.profiles.length) {
+    list.innerHTML = '<p class="empty-text">Belum ada profil suara. Silakan rekam atau unggah sampel di atas.</p>';
+    navSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
+    musSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
+    return;
+  }
+
+  list.innerHTML = state.profiles
+    .map(
+      (p) => `
+      <div class="list-item">
+        <div class="list-item-head">
+          <strong>${escapeHtml(p.name)}</strong>
+          <button class="btn-link" onclick="deleteProfile('${p.id}')">Hapus</button>
+        </div>
+        <div class="list-item-meta">${p.voiceType} • ~${p.pitchHz} Hz • ${Number(p.duration).toFixed(1)} dtk</div>
+        <audio controls src="${p.audioUrl}"></audio>
+      </div>`
+    )
+    .join('');
+
+  const optionsHtml = state.profiles
+    .map((p) => `<option value="${p.id}">${escapeHtml(p.name)} (${p.voiceType}, ${p.pitchHz} Hz)</option>`)
+    .join('');
+  navSelect.innerHTML = optionsHtml;
+  musSelect.innerHTML = optionsHtml;
+  syncPitchFromSelectedProfile();
+}
+
+function renderExports() {
+  const list = $('exportsList');
+  if (!state.exports.length) {
+    list.innerHTML = '<p class="empty-text">Belum ada hasil audio yang disimpan.</p>';
+    return;
+  }
+
+  list.innerHTML = state.exports
+    .map(
+      (item) => `
+      <div class="list-item">
+        <div class="list-item-head">
+          <strong>${escapeHtml(item.title)}</strong>
+          <a class="btn-link" href="${item.audioUrl}" download="${item.filename}">Download</a>
+        </div>
+        <div class="list-item-meta">Profil: ${escapeHtml(item.profileName)}</div>
+        <audio controls src="${item.audioUrl}"></audio>
+      </div>`
+    )
+    .join('');
+}
+
+window.deleteProfile = async function (id) {
+  await fetch(`/api/profiles/${id}`, { method: 'DELETE' });
+  showToast('Profil suara dihapus.');
+  await loadProfiles();
+};
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Waveform Visualizer
+function drawIdleWaveform() {
+  const canvas = $('waveformCanvas');
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#080c12';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = '#28354a';
+  ctx.beginPath();
+  ctx.moveTo(0, canvas.height / 2);
+  ctx.lineTo(canvas.width, canvas.height / 2);
+  ctx.stroke();
+}
+
+function drawLiveWaveform() {
+  if (!state.analyserNode) return;
+  const canvas = $('waveformCanvas');
+  const ctx = canvas.getContext('2d');
+  const bufferLength = state.analyserNode.frequencyBinCount;
+  const dataArray = new Uint8Array(bufferLength);
+
+  const render = () => {
+    state.animFrameId = requestAnimationFrame(render);
+    state.analyserNode.getByteTimeDomainData(dataArray);
+    ctx.fillStyle = '#080c12';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#60a5fa';
+    ctx.beginPath();
+
+    const sliceWidth = canvas.width / bufferLength;
+    let x = 0;
+    for (let i = 0; i < bufferLength; i++) {
+      const v = dataArray[i] / 128.0;
+      const y = (v * canvas.height) / 2;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+      x += sliceWidth;
+    }
+    ctx.lineTo(canvas.width, canvas.height / 2);
+    ctx.stroke();
+  };
+  render();
+}
+
+// Pitch Estimation (Autocorrelation)
+function estimatePitchHz(samples, sampleRate) {
+  const size = Math.min(samples.length, sampleRate * 2);
+  let rms = 0;
+  for (let i = 0; i < size; i++) rms += samples[i] * samples[i];
+  rms = Math.sqrt(rms / size);
+  if (rms < 0.01) return 145;
+
+  const minPeriod = Math.floor(sampleRate / 340);
+  const maxPeriod = Math.floor(sampleRate / 75);
+  let bestOffset = -1;
+  let bestCorr = 0;
+
+  for (let offset = minPeriod; offset <= maxPeriod; offset++) {
+    let corr = 0;
+    for (let i = 0; i < size - offset; i += 2) {
+      corr += samples[i] * samples[i + offset];
+    }
+    if (corr > bestCorr) {
+      bestCorr = corr;
+      bestOffset = offset;
+    }
+  }
+  if (bestOffset <= 0) return 145;
+  return Math.round(sampleRate / bestOffset);
+}
+
+function classifyVoice(pitchHz) {
+  if (pitchHz < 115) return 'Deep / Bass';
+  if (pitchHz < 155) return 'Baritone';
+  if (pitchHz < 195) return 'Tenor / Alto';
+  return 'High / Soprano';
+}
+
+async function analyzeAndPreviewBlob(blob) {
+  state.pendingBlob = blob;
+  const url = URL.createObjectURL(blob);
+  $('previewProfileAudio').src = url;
+
+  try {
+    const arrayBuf = await blob.arrayBuffer();
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const decoded = await audioCtx.decodeAudioData(arrayBuf.slice(0));
+    const channelData = decoded.getChannelData(0);
+    const pitchHz = estimatePitchHz(channelData, decoded.sampleRate);
+    const voiceType = classifyVoice(pitchHz);
+    const duration = decoded.duration;
+    audioCtx.close();
+
+    state.pendingMeta = { pitchHz, voiceType, duration };
+    $('statPitch').textContent = `${pitchHz} Hz`;
+    $('statType').textContent = voiceType;
+    $('statDuration').textContent = `${duration.toFixed(1)} dtk`;
+    $('previewProfileBox').classList.remove('hidden');
+  } catch {
+    state.pendingMeta = { pitchHz: 145, voiceType: 'Natural', duration: 0 };
+    $('statPitch').textContent = '~145 Hz';
+    $('statType').textContent = 'Natural';
+    $('statDuration').textContent = '-';
+    $('previewProfileBox').classList.remove('hidden');
+  }
+}
+
+// Mic Recording
+$('btnRecord').addEventListener('click', async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    state.activeStream = stream;
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = audioCtx.createMediaStreamSource(stream);
+    state.analyserNode = audioCtx.createAnalyser();
+    state.analyserNode.fftSize = 1024;
+    source.connect(state.analyserNode);
+    drawLiveWaveform();
+
+    state.recordedChunks = [];
+    const recorder = new MediaRecorder(stream);
+    state.mediaRecorder = recorder;
+
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) state.recordedChunks.push(e.data);
+    };
+    recorder.onstop = async () => {
+      cancelAnimationFrame(state.animFrameId);
+      state.analyserNode = null;
+      drawIdleWaveform();
+      stream.getTracks().forEach((t) => t.stop());
+      audioCtx.close();
+
+      const blob = new Blob(state.recordedChunks, { type: recorder.mimeType || 'audio/webm' });
+      await analyzeAndPreviewBlob(blob);
+    };
+
+    recorder.start();
+    state.recordStartMs = Date.now();
+    $('recordTimer').textContent = '00:00';
+    state.recordTimerId = setInterval(() => {
+      const sec = Math.floor((Date.now() - state.recordStartMs) / 1000);
+      const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+      const ss = String(sec % 60).padStart(2, '0');
+      $('recordTimer').textContent = `${mm}:${ss}`;
+    }, 250);
+
+    $('btnRecord').disabled = true;
+    $('btnStopRecord').disabled = false;
+  } catch (err) {
+    showToast(`Mikrofon tidak tersedia: ${err.message}. Gunakan Upload atau Sampel Demo.`);
+  }
+});
+
+$('btnStopRecord').addEventListener('click', () => {
+  clearInterval(state.recordTimerId);
+  if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
+    state.mediaRecorder.stop();
+  }
+  $('btnRecord').disabled = false;
+  $('btnStopRecord').disabled = true;
+});
+
+$('uploadProfileFile').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  await analyzeAndPreviewBlob(file);
+  showToast('File audio dimuat. Klik Simpan Profil Suara.');
+});
+
+// Synthesize Demo Vocal Sample (no mic needed)
+$('btnDemoSample').addEventListener('click', async () => {
+  const sampleRate = 44100;
+  const duration = 3.0;
+  const offline = new OfflineAudioContext(1, sampleRate * duration, sampleRate);
+
+  const osc = offline.createOscillator();
+  const lfo = offline.createOscillator();
+  const lfoGain = offline.createGain();
+  const filter = offline.createBiquadFilter();
+  const master = offline.createGain();
+
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(140, 0);
+  osc.frequency.linearRampToValueAtTime(165, 1.0);
+  osc.frequency.linearRampToValueAtTime(135, 2.2);
+
+  lfo.frequency.value = 5.2;
+  lfoGain.gain.value = 4;
+  lfo.connect(lfoGain).connect(osc.frequency);
+
+  filter.type = 'bandpass';
+  filter.frequency.value = 650;
+  filter.Q.value = 2.5;
+
+  master.gain.setValueAtTime(0.01, 0);
+  master.gain.linearRampToValueAtTime(0.35, 0.2);
+  master.gain.setValueAtTime(0.35, 2.5);
+  master.gain.linearRampToValueAtTime(0.001, 3.0);
+
+  osc.connect(filter).connect(master).connect(offline.destination);
+  osc.start();
+  lfo.start();
+  osc.stop(duration);
+  lfo.stop(duration);
+
+  const rendered = await offline.startRendering();
+  const wavBlob = audioBufferToWavBlob(rendered);
+  await analyzeAndPreviewBlob(wavBlob);
+  showToast('Sampel demo berhasil dibuat!');
+});
+
+$('btnSaveProfile').addEventListener('click', async () => {
+  if (!state.pendingBlob) return;
+  const form = new FormData();
+  form.append('name', $('profileName').value.trim() || 'Suara Saya');
+  form.append('pitchHz', state.pendingMeta.pitchHz);
+  form.append('voiceType', state.pendingMeta.voiceType);
+  form.append('duration', state.pendingMeta.duration);
+  form.append('audio', state.pendingBlob, 'voice_sample.wav');
+
+  const res = await fetch('/api/profiles', { method: 'POST', body: form });
+  if (!res.ok) {
+    showToast('Gagal menyimpan profil suara.');
+    return;
+  }
+  showToast('Profil suara tersimpan di server Node.js!');
+  $('previewProfileBox').classList.add('hidden');
+  state.pendingBlob = null;
+  await loadProfiles();
+});
+
+// TAB 2: PEMBACA NARASI
+function loadBrowserVoices() {
+  if (!('speechSynthesis' in window)) return;
+  const voices = window.speechSynthesis.getVoices();
+  const select = $('browserVoiceSelect');
+  if (!voices.length) {
+    select.innerHTML = '<option value="">Default Sistem</option>';
+    return;
+  }
+
+  voices.sort((a, b) => {
+    const aId = a.lang.toLowerCase().startsWith('id') ? -1 : 0;
+    const bId = b.lang.toLowerCase().startsWith('id') ? -1 : 0;
+    return aId - bId;
+  });
+
+  select.innerHTML = voices
+    .map((v, i) => `<option value="${i}">${escapeHtml(v.name)} (${v.lang})</option>`)
+    .join('');
+}
+
+if ('speechSynthesis' in window) {
+  loadBrowserVoices();
+  window.speechSynthesis.onvoiceschanged = loadBrowserVoices;
+}
+
+function syncPitchFromSelectedProfile() {
+  const id = $('narratorProfile').value;
+  const profile = state.profiles.find((p) => p.id === id);
+  if (!profile) return;
+  const pitchRatio = Math.min(1.5, Math.max(0.7, profile.pitchHz / 155));
+  $('ttsPitch').value = pitchRatio.toFixed(2);
+  $('ttsPitchVal').textContent = pitchRatio.toFixed(2);
+}
+
+$('narratorProfile').addEventListener('change', syncPitchFromSelectedProfile);
+$('ttsPitch').addEventListener('input', (e) => ($('ttsPitchVal').textContent = Number(e.target.value).toFixed(2)));
+$('ttsRate').addEventListener('input', (e) => ($('ttsRateVal').textContent = Number(e.target.value).toFixed(2)));
+
+const ttsState = {
+  chunks: [],
+  index: 0,
+  active: false,
+  paused: false
+};
+
+function updateNarrationStats() {
+  const text = $('narrationText').value.trim();
+  const words = text ? text.split(/\s+/).length : 0;
+  const rate = Number($('ttsRate').value) || 1;
+  const estMinutes = Math.max(0, Math.round((words / (130 * rate)) * 10) / 10);
+  $('narrationStats').textContent = `${words.toLocaleString('id-ID')} kata • Estimasi durasi ~${estMinutes} menit (Auto-Chunking aktif)`;
+}
+
+function splitTextIntoChunks(text, maxLen = 180) {
+  const paragraphs = text.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  const chunks = [];
+
+  for (const para of paragraphs) {
+    const sentences = para.match(/[^.!?]+[.!?]*\s*/g) || [para];
+    let current = '';
+    for (const s of sentences) {
+      if ((current + s).length <= maxLen) {
+        current += s;
+      } else {
+        if (current.trim()) chunks.push(current.trim());
+        if (s.length <= maxLen) {
+          current = s;
+        } else {
+          // Pecah kalimat super panjang berdasarkan spasi
+          const words = s.split(/\s+/);
+          current = '';
+          for (const w of words) {
+            if ((current + ' ' + w).trim().length <= maxLen) {
+              current = (current + ' ' + w).trim();
+            } else {
+              if (current) chunks.push(current);
+              current = w;
+            }
+          }
+        }
+      }
+    }
+    if (current.trim()) chunks.push(current.trim());
+  }
+  return chunks;
+}
+
+function updateNarrationProgress() {
+  const total = ttsState.chunks.length || 1;
+  const done = Math.min(ttsState.index, total);
+  const pct = Math.round((done / total) * 100);
+  $('narrationProgressText').textContent = ttsState.paused
+    ? `Dijeda pada bagian ${done + 1} / ${total}`
+    : `Membaca bagian ${Math.min(done + 1, total)} / ${total}`;
+  $('narrationProgressPct').textContent = `${pct}%`;
+  $('narrationProgressBar').style.width = `${pct}%`;
+}
+
+function speakNextChunk() {
+  if (!ttsState.active || ttsState.paused) return;
+  if (ttsState.index >= ttsState.chunks.length) {
+    ttsState.active = false;
+    $('btnPauseSpeak').disabled = true;
+    $('btnPauseSpeak').textContent = '⏸ Jeda';
+    $('narrationProgressText').textContent = `Selesai membaca ${ttsState.chunks.length} bagian.`;
+    $('narrationProgressPct').textContent = '100%';
+    $('narrationProgressBar').style.width = '100%';
+    showToast('Narasi selesai dibacakan.');
+    return;
+  }
+
+  updateNarrationProgress();
+  const utter = new SpeechSynthesisUtterance(ttsState.chunks[ttsState.index]);
+  const voices = window.speechSynthesis.getVoices();
+  const idx = Number($('browserVoiceSelect').value);
+  if (voices[idx]) utter.voice = voices[idx];
+  utter.lang = utter.voice?.lang || 'id-ID';
+  utter.pitch = Number($('ttsPitch').value);
+  utter.rate = Number($('ttsRate').value);
+
+  utter.onend = () => {
+    if (!ttsState.active || ttsState.paused) return;
+    ttsState.index += 1;
+    speakNextChunk();
+  };
+
+  utter.onerror = () => {
+    if (!ttsState.active || ttsState.paused) return;
+    ttsState.index += 1;
+    speakNextChunk();
+  };
+
+  window.speechSynthesis.speak(utter);
+}
+
+$('narrationText').addEventListener('input', updateNarrationStats);
+$('ttsRate').addEventListener('input', updateNarrationStats);
+
+$('btnSampleText').addEventListener('click', () => {
+  $('narrationText').value =
+    'Halo semuanya! Ini adalah percobaan studio suara buatan berbasis Node.js.\n\nDengan fitur Auto-Chunking ini, Anda bisa menempelkan naskah narasi panjang hingga 1 jam atau puluhan ribu kata. Sistem akan memecah teks per kalimat secara otomatis dan membacakannya berurutan tanpa terputus.';
+  updateNarrationStats();
+});
+
+$('btnSpeakBrowser').addEventListener('click', () => {
+  if (!('speechSynthesis' in window)) {
+    showToast('Browser ini tidak mendukung Web Speech API.');
+    return;
+  }
+  const text = $('narrationText').value.trim();
+  if (!text) return showToast('Masukkan teks narasi terlebih dahulu.');
+
+  window.speechSynthesis.cancel();
+  ttsState.chunks = splitTextIntoChunks(text);
+  ttsState.index = 0;
+  ttsState.active = true;
+  ttsState.paused = false;
+
+  $('narrationProgressBox').classList.remove('hidden');
+  $('btnPauseSpeak').disabled = false;
+  $('btnPauseSpeak').textContent = '⏸ Jeda';
+  speakNextChunk();
+});
+
+$('btnPauseSpeak').addEventListener('click', () => {
+  if (!ttsState.active) return;
+  if (!ttsState.paused) {
+    ttsState.paused = true;
+    window.speechSynthesis.cancel();
+    $('btnPauseSpeak').textContent = '▶ Lanjut';
+    updateNarrationProgress();
+  } else {
+    ttsState.paused = false;
+    $('btnPauseSpeak').textContent = '⏸ Jeda';
+    speakNextChunk();
+  }
+});
+
+$('btnStopSpeak').addEventListener('click', () => {
+  ttsState.active = false;
+  ttsState.paused = false;
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  $('btnPauseSpeak').disabled = true;
+  $('btnPauseSpeak').textContent = '⏸ Jeda';
+  $('narrationProgressBox').classList.add('hidden');
+});
+
+updateNarrationStats();
+
+$('btnNarrateAI').addEventListener('click', async () => {
+  const profileId = $('narratorProfile').value;
+  const text = $('narrationText').value.trim();
+  const box = $('aiNarrateResult');
+  box.classList.remove('hidden');
+  box.innerHTML = '⏳ Menghubungi AI Voice Cloning Worker...';
+
+  try {
+    const res = await fetch('/api/ai/narrate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId, text, language: 'id' })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      box.innerHTML = `<strong>Mode AI Worker belum aktif:</strong> ${escapeHtml(data.error)}<br><small>${escapeHtml(data.hint || '')}</small>`;
+      return;
+    }
+    box.innerHTML = `<strong>Berhasil!</strong><audio controls src="${data.audioUrl}"></audio>`;
+    await loadExports();
+  } catch (err) {
+    box.innerHTML = `Gagal memproses: ${escapeHtml(err.message)}`;
+  }
+});
+
+// TAB 3: STUDIO MUSIK & MIXER
+$('beatPreset').addEventListener('change', (e) => {
+  $('uploadMusicRow').classList.toggle('hidden', e.target.value !== 'upload');
+});
+
+$('volVocal').addEventListener('input', (e) => ($('volVocalVal').textContent = `${Math.round(e.target.value * 100)}%`));
+$('volMusic').addEventListener('input', (e) => ($('volMusicVal').textContent = `${Math.round(e.target.value * 100)}%`));
+$('vocalRate').addEventListener('input', (e) => ($('vocalRateVal').textContent = `${Number(e.target.value).toFixed(2)}x`));
+$('reverbMix').addEventListener('input', (e) => ($('reverbVal').textContent = `${Math.round(e.target.value * 100)}%`));
+
+function createImpulseResponse(ctx, duration = 1.6, decay = 2.4) {
+  const length = ctx.sampleRate * duration;
+  const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = impulse.getChannelData(ch);
+    for (let i = 0; i < length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay);
+    }
+  }
+  return impulse;
+}
+
+// Built-in Free Beat Synthesizer
+function scheduleBeatTrack(ctx, dest, preset, totalDuration) {
+  const bpm = preset === 'lofi' ? 85 : preset === 'pop' ? 100 : 118;
+  const stepSec = 60 / bpm / 2; // 8th notes
+  const chords =
+    preset === 'lofi'
+      ? [[261.63, 329.63, 392.0, 493.88], [220.0, 261.63, 329.63, 392.0]]
+      : preset === 'pop'
+      ? [[261.63, 329.63, 392.0], [196.0, 246.94, 293.66], [220.0, 261.63, 329.63], [174.61, 220.0, 261.63]]
+      : [[130.81, 196.0, 261.63], [155.56, 233.08, 311.13]];
+
+  const totalSteps = Math.floor(totalDuration / stepSec);
+  for (let s = 0; s < totalSteps; s++) {
+    const t = s * stepSec;
+    // Kick on 0, 4
+    if (s % 4 === 0) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.frequency.setValueAtTime(135, t);
+      osc.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+      g.gain.setValueAtTime(0.6, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      osc.connect(g).connect(dest);
+      osc.start(t);
+      osc.stop(t + 0.2);
+    }
+    // Snare/Clap on 4, 12
+    if (s % 8 === 4) {
+      const buf = ctx.createBuffer(1, ctx.sampleRate * 0.1, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+      const src = ctx.createBufferSource();
+      const g = ctx.createGain();
+      src.buffer = buf;
+      g.gain.setValueAtTime(0.22, t);
+      src.connect(g).connect(dest);
+      src.start(t);
+    }
+    // Chord pad every 8 steps
+    if (s % 8 === 0) {
+      const chord = chords[Math.floor(s / 8) % chords.length];
+      chord.forEach((freq) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = preset === 'synth' ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.08, t + 0.08);
+        g.gain.exponentialRampToValueAtTime(0.001, t + stepSec * 7.8);
+        osc.connect(g).connect(dest);
+        osc.start(t);
+        osc.stop(t + stepSec * 8);
+      });
+    }
+  }
+}
+
+async function buildMixGraph(isOffline = false) {
+  const profileId = $('musicProfile').value;
+  const profile = state.profiles.find((p) => p.id === profileId);
+  if (!profile) throw new Error('Pilih atau rekam profil suara terlebih dahulu.');
+
+  const preset = $('beatPreset').value;
+  let musicBuffer = null;
+
+  const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const vocalRes = await fetch(profile.audioUrl);
+  const vocalArr = await vocalRes.arrayBuffer();
+  const vocalBuffer = await tempCtx.decodeAudioData(vocalArr);
+
+  if (preset === 'upload') {
+    const file = $('uploadMusicFile').files[0];
+    if (!file) {
+      tempCtx.close();
+      throw new Error('Pilih file musik upload terlebih dahulu.');
+    }
+    musicBuffer = await tempCtx.decodeAudioData(await file.arrayBuffer());
+  }
+  tempCtx.close();
+
+  const vocalRate = Number($('vocalRate').value);
+  const vocalDur = vocalBuffer.duration / vocalRate;
+  const totalDur = Math.max(vocalDur, musicBuffer ? Math.min(musicBuffer.duration, 45) : Math.max(8, vocalDur + 2));
+
+  const ctx = isOffline
+    ? new OfflineAudioContext(2, Math.ceil(44100 * totalDur), 44100)
+    : new (window.AudioContext || window.webkitAudioContext)();
+
+  // Vocal chain
+  const vSrc = ctx.createBufferSource();
+  vSrc.buffer = vocalBuffer;
+  vSrc.playbackRate.value = vocalRate;
+
+  const vGain = ctx.createGain();
+  vGain.gain.value = Number($('volVocal').value);
+
+  const convolver = ctx.createConvolver();
+  convolver.buffer = createImpulseResponse(ctx);
+  const reverbGain = ctx.createGain();
+  reverbGain.gain.value = Number($('reverbMix').value);
+
+  vSrc.connect(vGain);
+  vGain.connect(ctx.destination);
+  vGain.connect(convolver).connect(reverbGain).connect(ctx.destination);
+  vSrc.start(0);
+
+  // Music chain
+  const mGain = ctx.createGain();
+  mGain.gain.value = Number($('volMusic').value);
+  mGain.connect(ctx.destination);
+
+  if (musicBuffer) {
+    const mSrc = ctx.createBufferSource();
+    mSrc.buffer = musicBuffer;
+    mSrc.connect(mGain);
+    mSrc.start(0);
+  } else {
+    scheduleBeatTrack(ctx, mGain, preset, totalDur);
+  }
+
+  return { ctx, totalDur, profile };
+}
+
+function stopMixPlayback() {
+  clearTimeout(state.mixStopTimeout);
+  if (state.mixCtx) {
+    state.mixCtx.close().catch(() => {});
+    state.mixCtx = null;
+  }
+  state.mixPlaying = false;
+}
+
+$('btnPlayMix').addEventListener('click', async () => {
+  stopMixPlayback();
+  try {
+    const { ctx, totalDur } = await buildMixGraph(false);
+    state.mixCtx = ctx;
+    state.mixPlaying = true;
+    showToast('Memutar preview mix...');
+    state.mixStopTimeout = setTimeout(() => {
+      stopMixPlayback();
+    }, totalDur * 1000);
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('btnStopMix').addEventListener('click', () => {
+  stopMixPlayback();
+  showToast('Pemutaran dihentikan.');
+});
+
+$('btnExportMix').addEventListener('click', async () => {
+  try {
+    showToast('Merender audio studio ke WAV...');
+    const { ctx, profile } = await buildMixGraph(true);
+    const renderedBuffer = await ctx.startRendering();
+    const wavBlob = audioBufferToWavBlob(renderedBuffer);
+
+    const form = new FormData();
+    form.append('title', `Mix Musik (${profile.name})`);
+    form.append('type', 'music');
+    form.append('profileName', profile.name);
+    form.append('audio', wavBlob, 'studio_mix.wav');
+
+    const res = await fetch('/api/exports', { method: 'POST', body: form });
+    if (!res.ok) throw new Error('Gagal menyimpan hasil export.');
+    showToast('Berhasil! Hasil WAV tersimpan di sidebar kanan.');
+    await loadExports();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+// Optional AI Song Cover
+$('btnRunAICover').addEventListener('click', async () => {
+  const profileId = $('musicProfile').value;
+  const songFile = $('aiCoverSongFile').files[0];
+  const box = $('aiCoverResult');
+  box.classList.remove('hidden');
+
+  if (!songFile) {
+    box.innerHTML = 'Pilih file lagu terlebih dahulu.';
+    return;
+  }
+
+  box.innerHTML = '⏳ Mengirim ke RVC AI Worker...';
+  const form = new FormData();
+  form.append('profileId', profileId);
+  form.append('song', songFile);
+
+  try {
+    const res = await fetch('/api/ai/cover', { method: 'POST', body: form });
+    const data = await res.json();
+    if (!res.ok) {
+      box.innerHTML = `<strong>Mode AI Worker belum aktif:</strong> ${escapeHtml(data.error)}<br><small>${escapeHtml(data.hint || '')}</small>`;
+      return;
+    }
+    box.innerHTML = `<strong>Berhasil!</strong><audio controls src="${data.audioUrl}"></audio>`;
+    await loadExports();
+  } catch (err) {
+    box.innerHTML = `Gagal: ${escapeHtml(err.message)}`;
+  }
+});
+
+// Encode AudioBuffer -> WAV Blob
+function audioBufferToWavBlob(buffer) {
+  const numChannels = buffer.numberOfChannels;
+  const sampleRate = buffer.sampleRate;
+  const length = buffer.length * numChannels * 2 + 44;
+  const out = new ArrayBuffer(length);
+  const view = new DataView(out);
+
+  const writeString = (offset, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+
+  writeString(0, 'RIFF');
+  view.setUint32(4, 36 + buffer.length * numChannels * 2, true);
+  writeString(8, 'WAVE');
+  writeString(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * numChannels * 2, true);
+  view.setUint16(32, numChannels * 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, 'data');
+  view.setUint32(40, buffer.length * numChannels * 2, true);
+
+  let offset = 44;
+  for (let i = 0; i < buffer.length; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      let sample = Math.max(-1, Math.min(1, buffer.getChannelData(ch)[i]));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Blob([view], { type: 'audio/wav' });
+}
+
+// Init
+drawIdleWaveform();
+checkHealth();
+loadProfiles();
+loadExports();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}

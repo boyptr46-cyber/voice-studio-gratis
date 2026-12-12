@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0f17" />
+  <link rel="manifest" href="manifest.json" />
+  <title>Voice & Music Studio — Versi Gratis (Node.js)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">🎙️</div>
+        <div>
+          <h1>Voice &amp; Music Studio</h1>
+          <p>Node.js Local Studio • 100% Gratis &amp; Open Architecture</p>
+        </div>
+      </div>
+      <div class="status-group">
+        <span id="serverStatus" class="badge badge-ok">● Server Node.js Aktif</span>
+        <span id="workerStatus" class="badge badge-muted">○ AI Worker: Mode Browser Gratis</span>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="tab-record">1. Rekam &amp; Profil Suara</button>
+      <button class="tab-btn" data-tab="tab-narrator">2. Pembaca Narasi (TTS)</button>
+      <button class="tab-btn" data-tab="tab-music">3. Studio Musik &amp; Mixer</button>
+    </nav>
+
+    <main class="main-grid">
+      <section class="workspace">
+        <!-- TAB 1: REKAM & PROFIL SUARA -->
+        <div id="tab-record" class="tab-panel active">
+          <div class="card">
+            <h2>Rekam atau Unggah Sampel Suara</h2>
+            <p class="hint">Rekam 10–30 detik suara Anda berbicara dengan jelas, atau unggah file audio (.wav / .mp3 / .webm).</p>
+
+            <div class="form-row">
+              <label for="profileName">Nama Profil Suara</label>
+              <input id="profileName" type="text" placeholder="Contoh: Suara Saya" value="Suara Saya" />
+            </div>
+
+            <div class="recorder-box">
+              <canvas id="waveformCanvas" width="720" height="110"></canvas>
+              <div class="recorder-controls">
+                <button id="btnRecord" class="btn btn-danger">● Mulai Rekam Mic</button>
+                <button id="btnStopRecord" class="btn btn-secondary" disabled>■ Stop</button>
+                <label class="btn btn-outline file-label">
+                  📁 Upload Audio
+                  <input id="uploadProfileFile" type="file" accept="audio/*" hidden />
+                </label>
+                <button id="btnDemoSample" class="btn btn-outline">✨ Buat Sampel Demo</button>
+                <span id="recordTimer" class="timer">00:00</span>
+              </div>
+            </div>
+
+            <div id="previewProfileBox" class="preview-box hidden">
+              <div class="analysis-grid">
+                <div class="stat">
+                  <span class="stat-label">Estimasi Pitch</span>
+                  <strong id="statPitch">- Hz</strong>
+                </div>
+                <div class="stat">
+                  <span class="stat-label">Karakter Vokal</span>
+                  <strong id="statType">-</strong>
+                </div>
+                <div class="stat">
+                  <span class="stat-label">Durasi</span>
+                  <strong id="statDuration">0.0 dtk</strong>
+                </div>
+              </div>
+              <audio id="previewProfileAudio" controls></audio>
+              <button id="btnSaveProfile" class="btn btn-primary">💾 Simpan Profil Suara ke Server</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Daftar Profil Suara Tersimpan</h3>
+            <div id="profilesList" class="list-stack">
+              <p class="empty-text">Belum ada profil suara. Silakan rekam atau unggah sampel di atas.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: PEMBACA NARASI -->
+        <div id="tab-narrator" class="tab-panel">
+          <div class="card">
+            <h2>Pembaca Narasi Otomatis</h2>
+            <p class="hint">Pilih profil suara, masukkan naskah, lalu putar di Mode Browser Gratis atau kirim ke AI Voice Cloning Worker (XTTS-v2).</p>
+
+            <div class="form-row two-col">
+              <div>
+                <label for="narratorProfile">Profil Suara Referensi</label>
+                <select id="narratorProfile"></select>
+              </div>
+              <div>
+                <label for="browserVoiceSelect">Suara Sistem (Mode Browser)</label>
+                <select id="browserVoiceSelect"></select>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="label-between">
+                <label for="narrationText">Teks Naskah Narasi (Mendukung Teks Panjang / 1 Jam)</label>
+                <button id="btnSampleText" class="btn-link" type="button">Isi Contoh Naskah</button>
+              </div>
+              <textarea id="narrationText" rows="6" placeholder="Tempelkan naskah panjang (hingga puluhan ribu kata / 1 jam)...">Selamat datang di Studio Suara Buatan. Sistem ini dirancang menggunakan Node.js secara gratis untuk merekam suara, membacakan narasi, dan memproduksi musik.</textarea>
+              <div id="narrationStats" class="narration-stats">0 kata • Estimasi durasi ~0 menit (Mode Auto-Chunking aktif)</div>
+            </div>
+
+            <div class="sliders-row">
+              <div class="slider-item">
+                <label>Pitch Suara: <span id="ttsPitchVal">1.00</span></label>
+                <input id="ttsPitch" type="range" min="0.6" max="1.6" step="0.05" value="1.0" />
+              </div>
+              <div class="slider-item">
+                <label>Kecepatan Bicara: <span id="ttsRateVal">1.00</span></label>
+                <input id="ttsRate" type="range" min="0.6" max="1.5" step="0.05" value="1.0" />
+              </div>
+            </div>
+
+            <div class="action-row">
+              <button id="btnSpeakBrowser" class="btn btn-primary">▶ Bacakan (Auto-Chunk Gratis)</button>
+              <button id="btnPauseSpeak" class="btn btn-outline" disabled>⏸ Jeda</button>
+              <button id="btnStopSpeak" class="btn btn-secondary">■ Stop</button>
+              <button id="btnNarrateAI" class="btn btn-accent">🤖 Generate AI Voice Clone (Worker)</button>
+            </div>
+
+            <div id="narrationProgressBox" class="progress-box hidden">
+              <div class="label-between">
+                <span id="narrationProgressText">Mempersiapkan narasi...</span>
+                <span id="narrationProgressPct">0%</span>
+              </div>
+              <div class="progress-track">
+                <div id="narrationProgressBar" class="progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div id="aiNarrateResult" class="result-box hidden"></div>
+          </div>
+        </div>
+
+        <!-- TAB 3: STUDIO MUSIK & MIXER -->
+        <div id="tab-music" class="tab-panel">
+          <div class="card">
+            <h2>Studio Musik &amp; Mixer Vokal</h2>
+            <p class="hint">Gabungkan rekaman vokal Anda dengan beat bawaan gratis atau file musik MP3/WAV, atur efek studio, lalu export menjadi file WAV.</p>
+
+            <div class="form-row two-col">
+              <div>
+                <label for="musicProfile">Pilih Vokal (Profil Suara)</label>
+                <select id="musicProfile"></select>
+              </div>
+              <div>
+                <label for="beatPreset">Instrumental / Beat Gratis</label>
+                <select id="beatPreset">
+                  <option value="lofi">🎹 Beat Bawaan: Lo-Fi Chill (85 BPM)</option>
+                  <option value="pop">🎸 Beat Bawaan: Pop Ballad (100 BPM)</option>
+                  <option value="synth">⚡ Beat Bawaan: Synthwave (118 BPM)</option>
+                  <option value="upload">📁 Gunakan File Musik Upload</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="uploadMusicRow" class="form-row hidden">
+              <label for="uploadMusicFile">Unggah File Musik Instrumental (MP3 / WAV)</label>
+              <input id="uploadMusicFile" type="file" accept="audio/*" />
+            </div>
+
+            <div class="sliders-row">
+              <div class="slider-item">
+                <label>Volume Vokal: <span id="volVocalVal">100%</span></label>
+                <input id="volVocal" type="range" min="0" max="1.5" step="0.05" value="1.0" />
+              </div>
+              <div class="slider-item">
+                <label>Volume Musik: <span id="volMusicVal">75%</span></label>
+                <input id="volMusic" type="range" min="0" max="1.5" step="0.05" value="0.75" />
+              </div>
+              <div class="slider-item">
+                <label>Pitch / Speed Vokal: <span id="vocalRateVal">1.00x</span></label>
+                <input id="vocalRate" type="range" min="0.75" max="1.3" step="0.01" value="1.0" />
+              </div>
+              <div class="slider-item">
+                <label>Echo / Reverb Studio: <span id="reverbVal">25%</span></label>
+                <input id="reverbMix" type="range" min="0" max="0.8" step="0.05" value="0.25" />
+              </div>
+            </div>
+
+            <div class="action-row">
+              <button id="btnPlayMix" class="btn btn-primary">▶ Putar Preview Mix</button>
+              <button id="btnStopMix" class="btn btn-secondary">■ Stop</button>
+              <button id="btnExportMix" class="btn btn-accent">⬇ Render &amp; Simpan WAV</button>
+            </div>
+
+            <hr class="divider" />
+
+            <div class="ai-cover-box">
+              <h3>AI Voice Cover Lagu (Opsional via RVC Python Worker)</h3>
+              <p class="hint">Jika Anda menjalankan <code>python_worker/worker.py</code> di PC ber-GPU atau Google Colab gratis, Anda bisa langsung menukar vokal lagu dengan suara Anda di sini.</p>
+              <div class="action-row">
+                <input id="aiCoverSongFile" type="file" accept="audio/*" />
+                <button id="btnRunAICover" class="btn btn-outline">🎵 Proses AI Cover</button>
+              </div>
+              <div id="aiCoverResult" class="result-box hidden"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SIDEBAR: HASIL EXPORT & PANDUAN -->
+      <aside class="sidebar">
+        <div class="card">
+          <h3>Hasil Export Studio</h3>
+          <div id="exportsList" class="list-stack">
+            <p class="empty-text">Belum ada hasil audio yang disimpan.</p>
+          </div>
+        </div>
+
+        <div class="card info-card">
+          <h3>Cara Kerja Versi Gratis</h3>
+          <ul>
+            <li><strong>Mode Browser:</strong> Rekam mic, analisis pitch, TTS narasi, beat generator, &amp; mixer WAV berjalan 100% gratis tanpa API berbayar.</li>
+            <li><strong>Mode AI Cloning (Opsional):</strong> Jalankan <code>python_worker/worker.py</code> di PC (GPU) atau Google Colab gratis, lalu isi <code>AI_WORKER_URL</code> di file <code>.env</code>.</li>
+          </ul>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>
