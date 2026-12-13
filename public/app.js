@@ -398,6 +398,24 @@ const SAMPLE_PROMPTS = [
 ];
 let promptIdx = 0;
 
+$('btnPastePrompt').addEventListener('click', async () => {
+  try {
+    const clip = await navigator.clipboard.readText();
+    if (!clip) return showToast('Clipboard kosong.');
+    $('readingPromptText').value = clip;
+    showToast('Teks panduan berhasil di-paste!');
+  } catch {
+    $('readingPromptText').focus();
+    showToast('Izin clipboard ditolak browser. Tekan lama di kotak teks lalu pilih Tempel.');
+  }
+});
+
+$('btnClearPrompt').addEventListener('click', () => {
+  $('readingPromptText').value = '';
+  $('readingPromptText').focus();
+  showToast('Teks panduan dibersihkan.');
+});
+
 $('btnNextPrompt').addEventListener('click', () => {
   promptIdx = (promptIdx + 1) % SAMPLE_PROMPTS.length;
   $('readingPromptText').value = SAMPLE_PROMPTS[promptIdx];

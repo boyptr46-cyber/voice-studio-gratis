@@ -54,9 +54,13 @@
             </div>
 
             <div class="form-row">
-              <div class="label-between">
-                <label for="readingPromptText">Teks Panduan Membaca (Baca saat merekam 15–30 detik)</label>
-                <button id="btnNextPrompt" class="btn-link" type="button">Ganti Contoh Teks</button>
+              <div class="label-between" style="flex-wrap: wrap; gap: 8px; margin-bottom: 6px;">
+                <label for="readingPromptText" style="margin: 0;">Teks Panduan Membaca (Baca saat merekam 15–30 detik)</label>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                  <button id="btnPastePrompt" class="btn btn-outline btn-sm" type="button">📋 Paste</button>
+                  <button id="btnClearPrompt" class="btn btn-outline btn-sm" type="button">🗑️ Bersihkan</button>
+                  <button id="btnNextPrompt" class="btn-link" type="button">Ganti Contoh</button>
+                </div>
               </div>
               <textarea id="readingPromptText" rows="3">Halo, ini adalah sampel suara saya untuk studio buatan. Saya berbicara dengan nada yang tenang, jelas, dan alami. Hari ini cuacanya cerah, dan saya siap membuat narasi maupun musik menggunakan suara saya sendiri.</textarea>
             </div>
