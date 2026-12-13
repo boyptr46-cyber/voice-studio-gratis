@@ -1,8 +1,10 @@
 """
-AI Voice Cloning Worker (100% Gratis / Open-Source, Python 3.12 & Bahasa Indonesia Ready)
-Menggunakan Edge-TTS / gTTS (Bahasa Indonesia fasih) + ffmpeg + Coqui FreeVC24 (mengubah warna suara menjadi suara Anda).
+AI Voice Cloning Worker (100% Gratis / Open-Source — Seed-VC + Edge-TTS/gTTS)
+Menggunakan Seed-VC untuk konversi suara zero-shot berakurasi tinggi (speech & singing).
 """
+import glob
 import os
+import shutil
 import subprocess
 import tempfile
 import edge_tts
@@ -10,19 +12,11 @@ from gtts import gTTS
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 import torch
-from TTS.api import TTS
 
-app = FastAPI(title="Free AI Voice Worker (Indonesian + FreeVC24)")
+app = FastAPI(title="Free AI Voice Worker (Seed-VC + Indonesian TTS)")
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-vc_model = None
-
-
-def get_vc():
-    global vc_model
-    if vc_model is None:
-        vc_model = TTS("voice_conversion_models/multilingual/vctk/freevc24").to(DEVICE)
-    return vc_model
+SEED_VC_DIR = os.environ.get("SEED_VC_DIR", "/content/seed-vc")
 
 
 def to_clean_wav(src_path: str, dst_path: str):
@@ -34,9 +28,39 @@ def to_clean_wav(src_path: str, dst_path: str):
     )
 
 
+def run_seed_vc(source_wav: str, target_wav: str, out_dir: str, singing: bool = False) -> str:
+    fp16_flag = "True" if DEVICE == "cuda" else "False"
+    cmd = [
+        "python3",
+        os.path.join(SEED_VC_DIR, "inference.py"),
+        "--source", source_wav,
+        "--target", target_wav,
+        "--output", out_dir,
+        "--diffusion-steps", "35" if not singing else "45",
+        "--length-adjust", "1.0",
+        "--inference-cfg-rate", "0.7",
+        "--f0-condition", "True" if singing else "False",
+        "--auto-f0-adjust", "False" if singing else "True",
+        "--fp16", fp16_flag,
+    ]
+    res = subprocess.run(cmd, cwd=SEED_VC_DIR, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr[-800:] or res.stdout[-800:] or "Seed-VC gagal dijalankan")
+
+    wavs = glob.glob(os.path.join(out_dir, "*.wav"))
+    if not wavs:
+        raise RuntimeError("Output WAV dari Seed-VC tidak ditemukan.")
+    return wavs[0]
+
+
 @app.get("/health")
 def health():
-    return {"status": "ok", "device": DEVICE, "model": "freevc24+gtts"}
+    return {
+        "status": "ok",
+        "device": DEVICE,
+        "model": "seed-vc",
+        "seedVcReady": os.path.exists(os.path.join(SEED_VC_DIR, "inference.py")),
+    }
 
 
 @app.post("/narrate")
@@ -52,13 +76,12 @@ async def narrate(
     ref_wav_path = tempfile.mktemp(suffix=".wav")
     src_mp3 = tempfile.mktemp(suffix=".mp3")
     src_wav = tempfile.mktemp(suffix=".wav")
-    out_path = tempfile.mktemp(suffix=".wav")
+    out_dir = tempfile.mkdtemp(prefix="seedvc_out_")
 
     try:
-        # Pastikan rekaman mic Android (webm/ogg/wav) diubah ke WAV 24kHz mono yang bersih
         to_clean_wav(ref_raw_path, ref_wav_path)
 
-        # 1. Buat ucapan Bahasa Indonesia yang fasih (Edge-TTS, fallback ke gTTS jika IP Colab diblokir)
+        # 1. Buat ucapan Bahasa Indonesia yang fasih (Edge-TTS, fallback ke gTTS)
         try:
             voice = "id-ID-ArdiNeural" if language == "id" else "en-US-AndrewNeural"
             communicate = edge_tts.Communicate(text.strip(), voice)
@@ -69,20 +92,18 @@ async def narrate(
 
         to_clean_wav(src_mp3, src_wav)
 
-        # 2. Konversi warna suara ke suara rekaman pengguna (FreeVC24)
-        model = get_vc()
-        model.voice_conversion_to_file(
-            source_wav=src_wav,
-            target_wav=ref_wav_path,
-            file_path=out_path,
-        )
-        return FileResponse(out_path, media_type="audio/wav", filename="ai_narration.wav")
+        # 2. Konversi warna & karakter suara menggunakan Seed-VC
+        out_wav = run_seed_vc(src_wav, ref_wav_path, out_dir, singing=False)
+        final_copy = tempfile.mktemp(suffix=".wav")
+        shutil.copyfile(out_wav, final_copy)
+        return FileResponse(final_copy, media_type="audio/wav", filename="ai_narration_seedvc.wav")
     except Exception as exc:
         return JSONResponse(status_code=500, content={"error": str(exc)})
     finally:
         for p in (ref_raw_path, ref_wav_path, src_mp3, src_wav):
             if os.path.exists(p):
                 os.remove(p)
+        shutil.rmtree(out_dir, ignore_errors=True)
 
 
 @app.post("/cover")
@@ -100,25 +121,23 @@ async def cover(
 
     ref_wav_path = tempfile.mktemp(suffix=".wav")
     song_wav_path = tempfile.mktemp(suffix=".wav")
-    out_path = tempfile.mktemp(suffix=".wav")
+    out_dir = tempfile.mkdtemp(prefix="seedvc_cover_")
 
     try:
         to_clean_wav(ref_raw_path, ref_wav_path)
         to_clean_wav(song_raw_path, song_wav_path)
 
-        model = get_vc()
-        model.voice_conversion_to_file(
-            source_wav=song_wav_path,
-            target_wav=ref_wav_path,
-            file_path=out_path,
-        )
-        return FileResponse(out_path, media_type="audio/wav", filename="ai_cover.wav")
+        out_wav = run_seed_vc(song_wav_path, ref_wav_path, out_dir, singing=True)
+        final_copy = tempfile.mktemp(suffix=".wav")
+        shutil.copyfile(out_wav, final_copy)
+        return FileResponse(final_copy, media_type="audio/wav", filename="ai_cover_seedvc.wav")
     except Exception as exc:
         return JSONResponse(status_code=500, content={"error": str(exc)})
     finally:
         for p in (ref_raw_path, song_raw_path, ref_wav_path, song_wav_path):
             if os.path.exists(p):
                 os.remove(p)
+        shutil.rmtree(out_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
