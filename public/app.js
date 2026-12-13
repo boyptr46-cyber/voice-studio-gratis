@@ -118,6 +118,7 @@ function renderProfiles() {
     list.innerHTML = '<p class="empty-text">Belum ada profil suara. Silakan rekam atau unggah sampel di atas.</p>';
     navSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
     musSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
+    if (typeof refreshSceneVoiceOptions === 'function') refreshSceneVoiceOptions();
     return;
   }
 
@@ -141,10 +142,13 @@ function renderProfiles() {
   navSelect.innerHTML = optionsHtml;
   musSelect.innerHTML = optionsHtml;
   syncPitchFromSelectedProfile();
+  if (typeof refreshSceneVoiceOptions === 'function') refreshSceneVoiceOptions();
 }
 
 function renderExports() {
   const list = $('exportsList');
+  const countEl = $('exportsCount');
+  if (countEl) countEl.textContent = `${state.exports.length} file`;
   if (!state.exports.length) {
     list.innerHTML = '<p class="empty-text">Belum ada hasil audio yang disimpan.</p>';
     return;
@@ -156,7 +160,7 @@ function renderExports() {
       <div class="list-item">
         <div class="list-item-head">
           <strong>${escapeHtml(item.title)}</strong>
-          <a class="btn-link" href="${item.audioUrl}" download="${item.filename}">Download</a>
+          <a class="btn-link" href="${item.audioUrl}" download="${item.filename}">⬇ Download</a>
         </div>
         <div class="list-item-meta">Profil: ${escapeHtml(item.profileName)}</div>
         <audio controls src="${item.audioUrl}"></audio>
@@ -1028,6 +1032,238 @@ function audioBufferToWavBlob(buffer) {
     }
   }
   return new Blob([view], { type: 'audio/wav' });
+}
+
+// THEME SWITCHER
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('tenzu_theme', theme);
+  if ($('themeSelect')) $('themeSelect').value = theme;
+}
+
+const savedTheme = localStorage.getItem('tenzu_theme') || 'midnight';
+applyTheme(savedTheme);
+if ($('themeSelect')) {
+  $('themeSelect').addEventListener('change', (e) => applyTheme(e.target.value));
+}
+
+// TAB 3: MULTI-ADEGAN (MULTIPLE SUARA, HASIL TERPISAH)
+const scenesState = {
+  counter: 0,
+  items: []
+};
+
+function getProfileOptionsHtml(selectedId = '') {
+  if (!state.profiles.length) {
+    return '<option value="">-- Rekam Profil di Tab 1 --</option>';
+  }
+  return state.profiles
+    .map(
+      (p) =>
+        `<option value="${p.id}" ${p.id === selectedId ? 'selected' : ''}>${escapeHtml(p.name)} (${p.voiceType})</option>`
+    )
+    .join('');
+}
+
+function refreshSceneVoiceOptions() {
+  document.querySelectorAll('.scene-profile-select').forEach((sel) => {
+    const prev = sel.value;
+    sel.innerHTML = getProfileOptionsHtml(prev);
+  });
+}
+
+function addSceneCard(initialTitle = '', initialText = '') {
+  scenesState.counter += 1;
+  const num = scenesState.counter;
+  const sceneId = `scene_${Date.now()}_${num}`;
+  const title = initialTitle || `Adegan ${num}`;
+
+  const card = document.createElement('div');
+  card.className = 'scene-card';
+  card.dataset.sceneId = sceneId;
+  card.innerHTML = `
+    <div class="scene-card-header">
+      <span class="scene-badge">#${num}</span>
+      <input type="text" class="scene-title-input" value="${escapeHtml(title)}" placeholder="Nama Adegan" />
+      <button type="button" class="btn-link scene-remove-btn">Hapus</button>
+    </div>
+    <div class="two-col">
+      <div>
+        <label>Profil Suara</label>
+        <select class="scene-profile-select">${getProfileOptionsHtml()}</select>
+      </div>
+      <div>
+        <label>Mesin Suara</label>
+        <select class="scene-engine-select">
+          <option value="ai">🤖 AI Voice Clone (Worker)</option>
+          <option value="free-auto">🔊 Neural Gratis MP3 (Otomatis)</option>
+          <option value="id-ID-ArdiNeural">🔊 Neural Gratis MP3 (Ardi - Pria)</option>
+          <option value="id-ID-GadisNeural">🔊 Neural Gratis MP3 (Gadis - Wanita)</option>
+        </select>
+      </div>
+    </div>
+    <div>
+      <div class="label-between" style="margin-bottom:6px;">
+        <label style="margin:0;">Naskah ${escapeHtml(title)}</label>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="btn btn-outline btn-sm scene-paste-btn">📋 Paste</button>
+          <button type="button" class="btn btn-outline btn-sm scene-clear-btn">🗑️ Bersihkan</button>
+        </div>
+      </div>
+      <textarea class="scene-text-input" rows="3" placeholder="Tempelkan naskah untuk ${escapeHtml(title)}...">${escapeHtml(initialText)}</textarea>
+    </div>
+    <div class="action-row">
+      <button type="button" class="btn btn-primary btn-sm scene-gen-btn">▶ Buat Audio Adegan Ini</button>
+      <span class="list-item-meta scene-status-text"></span>
+    </div>
+    <div class="scene-output hidden"></div>
+  `;
+
+  card.querySelector('.scene-remove-btn').addEventListener('click', () => {
+    card.remove();
+  });
+
+  card.querySelector('.scene-paste-btn').addEventListener('click', async () => {
+    const ta = card.querySelector('.scene-text-input');
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (!clip) return showToast('Clipboard kosong.');
+      ta.value = clip;
+      showToast('Naskah di-paste ke adegan.');
+    } catch {
+      ta.focus();
+      showToast('Tekan lama di kotak teks lalu pilih Tempel.');
+    }
+  });
+
+  card.querySelector('.scene-clear-btn').addEventListener('click', () => {
+    const ta = card.querySelector('.scene-text-input');
+    ta.value = '';
+    ta.focus();
+  });
+
+  card.querySelector('.scene-gen-btn').addEventListener('click', () => generateSingleScene(card));
+
+  $('scenesContainer').appendChild(card);
+}
+
+async function generateSingleScene(card) {
+  const title = card.querySelector('.scene-title-input').value.trim() || 'Adegan';
+  const profileId = card.querySelector('.scene-profile-select').value;
+  const engine = card.querySelector('.scene-engine-select').value;
+  const text = card.querySelector('.scene-text-input').value.trim();
+  const btn = card.querySelector('.scene-gen-btn');
+  const statusEl = card.querySelector('.scene-status-text');
+  const outEl = card.querySelector('.scene-output');
+
+  if (!text) {
+    statusEl.textContent = '⚠️ Naskah masih kosong.';
+    return false;
+  }
+
+  btn.disabled = true;
+  btn.textContent = '⏳ Memproses...';
+  statusEl.textContent = engine === 'ai' ? 'Menghubungi AI Worker...' : 'Membuat audio MP3...';
+
+  try {
+    let endpoint = '/api/tts/free';
+    let payload = {
+      text,
+      profileId,
+      voiceName: engine === 'free-auto' ? '' : engine,
+      rate: Number($('ttsRate').value) || 1.0,
+      pitch: Number($('ttsPitch').value) || 1.0,
+      preview: false,
+      sceneTitle: title
+    };
+
+    if (engine === 'ai') {
+      endpoint = '/api/ai/narrate';
+      payload = {
+        profileId,
+        text,
+        language: 'id',
+        preview: false,
+        sceneTitle: title
+      };
+    }
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const raw = await res.text();
+    let data = null;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      statusEl.textContent = `❌ Timeout / Worker terputus (HTTP ${res.status}).`;
+      return false;
+    }
+
+    if (!res.ok) {
+      statusEl.textContent = `❌ ${data.error || 'Gagal membuat audio'}`;
+      return false;
+    }
+
+    statusEl.textContent = '✅ Selesai!';
+    outEl.classList.remove('hidden');
+    outEl.innerHTML = `
+      <div class="label-between">
+        <strong>✅ ${escapeHtml(data.title)}</strong>
+        <a class="btn-link" href="${data.audioUrl}" download="${data.filename}">⬇ Download</a>
+      </div>
+      <audio controls src="${data.audioUrl}"></audio>
+    `;
+    await loadExports();
+    return true;
+  } catch (err) {
+    statusEl.textContent = `❌ ${err.message}`;
+    return false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '▶ Buat Audio Adegan Ini';
+  }
+}
+
+$('btnAddScene').addEventListener('click', () => addSceneCard());
+
+$('btnGenerateAllScenes').addEventListener('click', async () => {
+  const cards = Array.from(document.querySelectorAll('.scene-card')).filter(
+    (c) => c.querySelector('.scene-text-input').value.trim().length > 0
+  );
+  if (!cards.length) {
+    return showToast('Isi minimal 1 naskah adegan terlebih dahulu.');
+  }
+
+  const batchBtn = $('btnGenerateAllScenes');
+  const progBox = $('scenesBatchProgress');
+  batchBtn.disabled = true;
+  progBox.classList.remove('hidden');
+
+  let okCount = 0;
+  for (let i = 0; i < cards.length; i++) {
+    const title = cards[i].querySelector('.scene-title-input').value.trim() || `Adegan ${i + 1}`;
+    const pct = Math.round((i / cards.length) * 100);
+    $('scenesBatchText').textContent = `Memproses ${title} (${i + 1}/${cards.length})...`;
+    $('scenesBatchPct').textContent = `${pct}%`;
+    $('scenesBatchBar').style.width = `${pct}%`;
+
+    const ok = await generateSingleScene(cards[i]);
+    if (ok) okCount += 1;
+  }
+
+  $('scenesBatchText').textContent = `Selesai! ${okCount} dari ${cards.length} adegan berhasil dibuat terpisah.`;
+  $('scenesBatchPct').textContent = '100%';
+  $('scenesBatchBar').style.width = '100%';
+  batchBtn.disabled = false;
+  showToast(`${okCount} audio adegan terpisah siap di-download!`);
+});
+
+// Init 4 default scenes (Adegan 1 - 4)
+for (let i = 1; i <= 4; i++) {
+  addSceneCard(`Adegan ${i}`, '');
 }
 
 // Init

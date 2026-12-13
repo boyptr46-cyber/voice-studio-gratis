@@ -245,7 +245,7 @@ app.post('/api/exports/confirm', (req, res) => {
 
 // Free Server-Side Neural TTS (Indonesian Ardi/Gadis) -> Preview first, then confirm to download
 app.post('/api/tts/free', async (req, res) => {
-  const { text, profileId, voiceName, rate = 1.0, pitch = 1.0, preview = true } = req.body || {};
+  const { text, profileId, voiceName, rate = 1.0, pitch = 1.0, preview = true, sceneTitle = '' } = req.body || {};
   if (!text || !text.trim()) {
     return res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
   }
@@ -296,15 +296,23 @@ app.post('/api/tts/free', async (req, res) => {
       finalBuffer = Buffer.concat(gBuffers);
     }
 
-    const outName = `narasi_gratis_${Date.now()}.mp3`;
+    const cleanSlug = String(sceneTitle || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+    const outName = `${cleanSlug || 'narasi_gratis'}_${Date.now()}.mp3`;
     const targetDir = preview ? PREVIEWS_DIR : EXPORTS_DIR;
     const outPath = path.join(targetDir, outName);
     fs.writeFileSync(outPath, finalBuffer);
 
+    const displayTitle = sceneTitle
+      ? `${sceneTitle.trim()} (${engineLabel})`
+      : `Narasi (${engineLabel} • ${profile ? profile.name : 'Gratis'})`;
+
     const item = {
       id: `exp_${Date.now()}`,
       preview: Boolean(preview),
-      title: `Narasi (${engineLabel} • ${profile ? profile.name : 'Gratis'})`,
+      title: displayTitle,
       type: 'free-narration',
       profileName: profile ? profile.name : 'Neural Gratis',
       filename: outName,
@@ -324,16 +332,16 @@ app.post('/api/tts/free', async (req, res) => {
   }
 });
 
-// AI Voice Cloning Proxy (Optional Free Python Worker: XTTS-v2 / F5-TTS)
+// AI Voice Cloning Proxy (Optional Free Python Worker: Seed-VC)
 app.post('/api/ai/narrate', async (req, res) => {
-  const { profileId, text, language = 'id', preview = true } = req.body || {};
+  const { profileId, text, language = 'id', preview = true, sceneTitle = '' } = req.body || {};
   if (!text || !text.trim()) {
     return res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
   }
   if (!aiWorkerUrl) {
     return res.status(503).json({
       error: 'aiWorkerUrl belum diatur.',
-      hint: 'Gunakan Mode Studio Browser Gratis di tab ini, atau jalankan python_worker/worker.py (gratis di PC/Google Colab) lalu isi aiWorkerUrl di .env.'
+      hint: 'Gunakan Mode Studio Browser Gratis di tab ini, atau nyalakan Google Colab Worker lalu hubungkan.'
     });
   }
 
@@ -366,15 +374,23 @@ app.post('/api/ai/narrate', async (req, res) => {
     }
 
     const arrayBuffer = await workerRes.arrayBuffer();
-    const outName = `ai_narration_${Date.now()}.wav`;
+    const cleanSlug = String(sceneTitle || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+    const outName = `${cleanSlug || 'ai_narasi'}_${Date.now()}.wav`;
     const targetDir = preview ? PREVIEWS_DIR : EXPORTS_DIR;
     const outPath = path.join(targetDir, outName);
     fs.writeFileSync(outPath, Buffer.from(arrayBuffer));
 
+    const displayTitle = sceneTitle
+      ? `${sceneTitle.trim()} (Clone • ${profile.name})`
+      : `AI Narasi (${profile.name})`;
+
     const item = {
       id: `exp_${Date.now()}`,
       preview: Boolean(preview),
-      title: `AI Narasi (${profile.name})`,
+      title: displayTitle,
       type: 'ai-narration',
       profileName: profile.name,
       filename: outName,

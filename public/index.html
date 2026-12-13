@@ -18,16 +18,26 @@
           <p>Studio Suara &amp; Musik AI • 100% Gratis</p>
         </div>
       </div>
-      <div class="status-group">
-        <span id="serverStatus" class="badge badge-ok">Server ✅</span>
-        <span id="workerStatus" class="badge badge-danger">Worker ❌</span>
+      <div class="header-right">
+        <div class="status-group">
+          <span id="serverStatus" class="badge badge-ok">Server ✅</span>
+          <span id="workerStatus" class="badge badge-danger">Worker ❌</span>
+        </div>
+        <select id="themeSelect" class="theme-select" aria-label="Pilih Tema">
+          <option value="midnight">🌌 Tema: Midnight</option>
+          <option value="cyber">🟣 Tema: Cyber Neon</option>
+          <option value="sunset">🌅 Tema: Sunset Gold</option>
+          <option value="emerald">🌲 Tema: Emerald Dark</option>
+          <option value="light">☀️ Tema: Clean Light</option>
+        </select>
       </div>
     </header>
 
     <nav class="tabs" role="tablist">
-      <button class="tab-btn active" data-tab="tab-record">1. Rekam &amp; Profil Suara</button>
-      <button class="tab-btn" data-tab="tab-narrator">2. Pembaca Narasi (TTS)</button>
-      <button class="tab-btn" data-tab="tab-music">3. Studio Musik &amp; Mixer</button>
+      <button class="tab-btn active" data-tab="tab-record">🎙️ 1. Rekam Suara</button>
+      <button class="tab-btn" data-tab="tab-narrator">📖 2. Narasi</button>
+      <button class="tab-btn" data-tab="tab-scenes">🎬 3. Multi-Adegan</button>
+      <button class="tab-btn" data-tab="tab-music">🎵 4. Studio Musik</button>
     </nav>
 
     <main class="main-grid">
@@ -220,8 +230,8 @@
             <hr class="divider" />
 
             <div class="ai-cover-box">
-              <h3>AI Voice Cover Lagu (Opsional via RVC Python Worker)</h3>
-              <p class="hint">Jika Anda menjalankan <code>python_worker/worker.py</code> di PC ber-GPU atau Google Colab gratis, Anda bisa langsung menukar vokal lagu dengan suara Anda di sini.</p>
+              <h3>AI Voice Cover Lagu (Opsional via Worker)</h3>
+              <p class="hint">Jika Worker aktif, Anda dapat menukar vokal lagu dengan suara profil Anda di sini.</p>
               <div class="action-row">
                 <input id="aiCoverSongFile" type="file" accept="audio/*" />
                 <button id="btnRunAICover" class="btn btn-outline">🎵 Proses AI Cover</button>
@@ -230,12 +240,44 @@
             </div>
           </div>
         </div>
+
+        <!-- TAB 3: MULTI-ADEGAN (HASIL TERPISAH PER ADEGAN) -->
+        <div id="tab-scenes" class="tab-panel">
+          <div class="card">
+            <div class="label-between" style="flex-wrap: wrap; gap: 10px; margin-bottom: 8px;">
+              <div>
+                <h2 style="margin-bottom: 4px;">🎬 Multi-Adegan (Hasil Audio Terpisah)</h2>
+                <p class="hint" style="margin: 0;">Isi naskah berbeda untuk Adegan 1, 2, 3, 4 dst. Setiap adegan menghasilkan file audio terpisah tanpa perlu memotong-motong.</p>
+              </div>
+            </div>
+
+            <div class="action-row" style="margin: 14px 0;">
+              <button id="btnAddScene" class="btn btn-outline" type="button">➕ Tambah Adegan</button>
+              <button id="btnGenerateAllScenes" class="btn btn-primary" type="button">⚡ Buat Semua Adegan (Terpisah)</button>
+            </div>
+
+            <div id="scenesBatchProgress" class="progress-box hidden">
+              <div class="label-between">
+                <span id="scenesBatchText">Memproses adegan...</span>
+                <span id="scenesBatchPct">0%</span>
+              </div>
+              <div class="progress-track">
+                <div id="scenesBatchBar" class="progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div id="scenesContainer" class="scenes-stack"></div>
+          </div>
+        </div>
       </section>
 
-      <!-- SIDEBAR: HASIL EXPORT & PANDUAN -->
+      <!-- SIDEBAR: HASIL EXPORT & WORKER -->
       <aside class="sidebar">
         <div class="card">
-          <h3>Hasil Export Studio</h3>
+          <div class="label-between" style="margin-bottom: 10px;">
+            <h3 style="margin: 0;">📦 Hasil Export Studio</h3>
+            <span id="exportsCount" class="badge badge-muted">0 file</span>
+          </div>
           <div id="exportsList" class="list-stack">
             <p class="empty-text">Belum ada hasil audio yang disimpan.</p>
           </div>
@@ -243,10 +285,10 @@
 
         <div class="card info-card">
           <div class="label-between" style="margin-bottom: 8px;">
-            <h3 style="margin: 0;">Hubungkan AI Worker (Colab / PC)</h3>
+            <h3 style="margin: 0;">🤖 AI Worker (Colab / PC)</h3>
             <span id="workerCardBadge" class="badge badge-danger">Worker ❌</span>
           </div>
-          <p class="hint">Ketuk tombol di bawah untuk membuka Google Colab, lalu klik <strong>Runtime → Run all</strong>. Colab akan otomatis tersambung ke sini.</p>
+          <p class="hint">Ketuk tombol di bawah untuk menyalakan Worker GPU gratis di Google Colab.</p>
           <a
             href="https://colab.research.google.com/github/boyptr46-cyber/voice-studio-gratis/blob/main/python_worker/Colab_Voice_Worker.ipynb"
             target="_blank"
@@ -255,18 +297,20 @@
             style="width: 100%; justify-content: center; text-decoration: none; margin-bottom: 10px;"
           >🚀 Buka Google Colab (Nyalakan Worker)</a>
           <div class="form-row">
-            <input id="workerUrlInput" type="text" placeholder="https://xxxx.trycloudflare.com (otomatis / manual)" />
+            <input id="workerUrlInput" type="text" placeholder="https://xxxx.trycloudflare.com" />
           </div>
           <button id="btnConnectWorker" class="btn btn-accent" style="width: 100%; justify-content: center;">🔌 Hubungkan AI Worker</button>
         </div>
 
-        <div class="card info-card">
-          <h3>Cara Kerja Versi Gratis</h3>
-          <ul>
-            <li><strong>Mode Browser:</strong> Rekam mic, analisis pitch, TTS narasi, beat generator, &amp; mixer WAV berjalan 100% gratis tanpa API berbayar.</li>
-            <li><strong>Mode AI Cloning (Opsional):</strong> Hubungkan Google Colab / PC gratis di atas untuk meniru warna suara asli Anda (XTTS-v2) dan mengunduh hasilnya.</li>
+        <details class="card info-card guide-details">
+          <summary>💡 Panduan Singkat Penggunaan</summary>
+          <ul style="margin-top: 10px;">
+            <li><strong>Tab 1 (Rekam):</strong> Rekam 15–30 detik suara Anda lalu simpan sebagai profil.</li>
+            <li><strong>Tab 2 (Narasi):</strong> Untuk 1 naskah panjang, lengkap dengan Preview sebelum Fixkan &amp; Download.</li>
+            <li><strong>Tab 3 (Multi-Adegan):</strong> Buat Adegan 1, 2, 3, 4 sekaligus — tiap adegan jadi file audio terpisah.</li>
+            <li><strong>Tab 4 (Musik):</strong> Padukan vokal Anda dengan beat bawaan atau musik upload lalu simpan WAV.</li>
           </ul>
-        </div>
+        </details>
       </aside>
     </main>
   </div>
