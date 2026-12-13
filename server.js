@@ -4,22 +4,54 @@ const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 
 const app = express();
 const PORT = process.env.PORT || 3456;
-let aiWorkerUrl = (process.env.AI_WORKER_URL || '').replace(/\/$/, '');
 
-const UPLOADS_DIR = path.join(__dirname, 'uploads');
+// Simpan data suara & pengaturan DI LUAR folder git agar tidak pernah hilang saat update / clone ulang
+const LEGACY_UPLOADS_DIR = path.join(__dirname, 'uploads');
+const UPLOADS_DIR = process.env.DATA_DIR || path.join(os.homedir(), '.tenzu-voice-data');
 const PROFILES_DIR = path.join(UPLOADS_DIR, 'profiles');
 const EXPORTS_DIR = path.join(UPLOADS_DIR, 'exports');
 const PREVIEWS_DIR = path.join(UPLOADS_DIR, 'previews');
 const PROFILES_DB = path.join(UPLOADS_DIR, 'profiles.json');
 const EXPORTS_DB = path.join(UPLOADS_DIR, 'exports.json');
+const SETTINGS_DB = path.join(UPLOADS_DIR, 'settings.json');
 
 fs.mkdirSync(PROFILES_DIR, { recursive: true });
 fs.mkdirSync(EXPORTS_DIR, { recursive: true });
 fs.mkdirSync(PREVIEWS_DIR, { recursive: true });
+
+// Auto-migrasi dari folder uploads lama (jika ada) ke ~/.tenzu-voice-data
+function migrateLegacyUploads() {
+  if (!fs.existsSync(LEGACY_UPLOADS_DIR) || LEGACY_UPLOADS_DIR === UPLOADS_DIR) return;
+  try {
+    for (const sub of ['profiles', 'exports']) {
+      const srcSub = path.join(LEGACY_UPLOADS_DIR, sub);
+      const dstSub = path.join(UPLOADS_DIR, sub);
+      if (fs.existsSync(srcSub)) {
+        for (const f of fs.readdirSync(srcSub)) {
+          const dstFile = path.join(dstSub, f);
+          if (!fs.existsSync(dstFile)) {
+            fs.copyFileSync(path.join(srcSub, f), dstFile);
+          }
+        }
+      }
+    }
+    for (const dbName of ['profiles.json', 'exports.json']) {
+      const srcDb = path.join(LEGACY_UPLOADS_DIR, dbName);
+      const dstDb = path.join(UPLOADS_DIR, dbName);
+      if (fs.existsSync(srcDb) && !fs.existsSync(dstDb)) {
+        fs.copyFileSync(srcDb, dstDb);
+      }
+    }
+  } catch (e) {
+    console.warn('Info migrasi data lama:', e.message);
+  }
+}
+migrateLegacyUploads();
 
 function readJson(filePath, fallback = []) {
   try {
@@ -33,6 +65,9 @@ function readJson(filePath, fallback = []) {
 function writeJson(filePath, data) {
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
 }
+
+const initialSettings = readJson(SETTINGS_DB, {});
+let aiWorkerUrl = (process.env.AI_WORKER_URL || initialSettings.aiWorkerUrl || '').replace(/\/$/, '');
 
 app.use(cors());
 app.use(express.json({ limit: '25mb' }));
@@ -97,6 +132,10 @@ app.post('/api/config/worker', async (req, res) => {
     return res.status(400).json({ error: 'URL harus diawali http:// atau https://' });
   }
   aiWorkerUrl = url;
+  const saved = readJson(SETTINGS_DB, {});
+  saved.aiWorkerUrl = aiWorkerUrl;
+  writeJson(SETTINGS_DB, saved);
+
   let online = false;
   if (aiWorkerUrl) {
     try {
@@ -110,6 +149,18 @@ app.post('/api/config/worker', async (req, res) => {
     }
   }
   res.json({ aiWorkerUrl, aiWorkerOnline: online });
+});
+
+// Persistent User Settings CRUD (stays intact across updates)
+app.get('/api/settings', (req, res) => {
+  res.json(readJson(SETTINGS_DB, {}));
+});
+
+app.post('/api/settings', (req, res) => {
+  const current = readJson(SETTINGS_DB, {});
+  const updated = { ...current, ...(req.body || {}) };
+  writeJson(SETTINGS_DB, updated);
+  res.json(updated);
 });
 
 // Voice Profiles CRUD
@@ -334,7 +385,7 @@ app.post('/api/tts/free', async (req, res) => {
 
 // AI Voice Cloning Proxy (Optional Free Python Worker: Seed-VC)
 app.post('/api/ai/narrate', async (req, res) => {
-  const { profileId, text, language = 'id', preview = true, sceneTitle = '' } = req.body || {};
+  const { profileId, text, language = 'id', preview = true, sceneTitle = '', rate = 1.0, pitch = 1.0 } = req.body || {};
   if (!text || !text.trim()) {
     return res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
   }
@@ -361,6 +412,8 @@ app.post('/api/ai/narrate', async (req, res) => {
     const formData = new FormData();
     formData.append('text', text.trim());
     formData.append('language', language);
+    formData.append('rate', String(rate));
+    formData.append('pitch', String(pitch));
     formData.append('speaker_wav', new Blob([fileBuffer]), profile.filename);
 
     const workerRes = await fetch(`${aiWorkerUrl}/narrate`, {

@@ -46,7 +46,14 @@ def to_clean_wav(src_path: str, dst_path: str):
     )
 
 
-def run_seed_vc(source_wav: str, target_wav: str, out_dir: str, singing: bool = False) -> str:
+def run_seed_vc(
+    source_wav: str,
+    target_wav: str,
+    out_dir: str,
+    singing: bool = False,
+    length_adjust: float = 1.0,
+    semi_tone_shift: int = 0,
+) -> str:
     fp16_flag = "True" if DEVICE == "cuda" else "False"
     cmd = [
         "python3",
@@ -55,10 +62,11 @@ def run_seed_vc(source_wav: str, target_wav: str, out_dir: str, singing: bool = 
         "--target", target_wav,
         "--output", out_dir,
         "--diffusion-steps", "25" if not singing else "35",
-        "--length-adjust", "1.0",
+        "--length-adjust", f"{length_adjust:.2f}",
         "--inference-cfg-rate", "0.7",
         "--f0-condition", "True" if singing else "False",
         "--auto-f0-adjust", "False" if singing else "True",
+        "--semi-tone-shift", str(semi_tone_shift),
         "--fp16", fp16_flag,
     ]
     res = subprocess.run(cmd, cwd=SEED_VC_DIR, capture_output=True, text=True)
@@ -85,6 +93,8 @@ def health():
 async def narrate(
     text: str = Form(...),
     language: str = Form("id"),
+    rate: float = Form(1.0),
+    pitch: float = Form(1.0),
     speaker_wav: UploadFile = File(...),
 ):
     with tempfile.NamedTemporaryFile(delete=False, suffix=".audio") as ref_raw:
@@ -111,7 +121,17 @@ async def narrate(
         to_clean_wav(src_mp3, src_wav)
 
         # 2. Konversi warna & karakter suara menggunakan Seed-VC
-        out_wav = run_seed_vc(src_wav, ref_wav_path, out_dir, singing=False)
+        safe_rate = max(0.6, min(1.5, float(rate)))
+        length_adjust = round(1.0 / safe_rate, 2)
+        semi_tone_shift = int(round((float(pitch) - 1.0) * 10))
+        out_wav = run_seed_vc(
+            src_wav,
+            ref_wav_path,
+            out_dir,
+            singing=False,
+            length_adjust=length_adjust,
+            semi_tone_shift=semi_tone_shift,
+        )
         final_copy = tempfile.mktemp(suffix=".wav")
         shutil.copyfile(out_wav, final_copy)
         return FileResponse(final_copy, media_type="audio/wav", filename="ai_narration_seedvc.wav")

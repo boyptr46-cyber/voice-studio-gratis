@@ -765,7 +765,14 @@ $('btnNarrateAI').addEventListener('click', async () => {
     const res = await fetch('/api/ai/narrate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profileId, text, language: 'id', preview: true })
+      body: JSON.stringify({
+        profileId,
+        text,
+        language: 'id',
+        rate: Number($('ttsRate').value) || 1.0,
+        pitch: Number($('ttsPitch').value) || 1.0,
+        preview: true
+      })
     });
     const raw = await res.text();
     let data = null;
@@ -1062,7 +1069,54 @@ function applyTheme(theme) {
 const savedTheme = localStorage.getItem('tenzu_theme') || 'midnight';
 applyTheme(savedTheme);
 if ($('themeSelect')) {
-  $('themeSelect').addEventListener('change', (e) => applyTheme(e.target.value));
+  $('themeSelect').addEventListener('change', (e) => {
+    applyTheme(e.target.value);
+    scheduleSaveSettings();
+  });
+}
+
+// PERSISTENT SETTINGS (Auto-saved to ~/.tenzu-voice-data/settings.json)
+let saveSettingsTimer = null;
+let isRestoringSettings = false;
+
+function collectScenesData() {
+  return Array.from(document.querySelectorAll('.scene-card')).map((card) => ({
+    title: card.querySelector('.scene-title-input')?.value || '',
+    profileId: card.querySelector('.scene-profile-select')?.value || '',
+    engine: card.querySelector('.scene-engine-select')?.value || 'ai',
+    pitch: Number(card.querySelector('.scene-pitch-input')?.value) || 1.0,
+    rate: Number(card.querySelector('.scene-rate-input')?.value) || 1.0,
+    text: card.querySelector('.scene-text-input')?.value || ''
+  }));
+}
+
+function scheduleSaveSettings() {
+  if (isRestoringSettings) return;
+  clearTimeout(saveSettingsTimer);
+  saveSettingsTimer = setTimeout(async () => {
+    const payload = {
+      theme: $('themeSelect')?.value || 'midnight',
+      ttsPitch: Number($('ttsPitch')?.value) || 1.0,
+      ttsRate: Number($('ttsRate')?.value) || 1.0,
+      neuralVoice: $('neuralVoiceSelect')?.value || '',
+      narrationText: $('narrationText')?.value || '',
+      beatPreset: $('beatPreset')?.value || 'lofi',
+      volVocal: Number($('volVocal')?.value) || 1.0,
+      volMusic: Number($('volMusic')?.value) || 0.75,
+      vocalRate: Number($('vocalRate')?.value) || 1.0,
+      reverbMix: Number($('reverbMix')?.value) || 0.25,
+      scenes: collectScenesData()
+    };
+    try {
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+    } catch {
+      // ignore offline save error
+    }
+  }, 500);
 }
 
 // TAB 3: MULTI-ADEGAN (MULTIPLE SUARA, HASIL TERPISAH)
@@ -1085,16 +1139,22 @@ function getProfileOptionsHtml(selectedId = '') {
 
 function refreshSceneVoiceOptions() {
   document.querySelectorAll('.scene-profile-select').forEach((sel) => {
-    const prev = sel.value;
+    const prev = sel.dataset.savedProfile || sel.value;
     sel.innerHTML = getProfileOptionsHtml(prev);
+    if (prev) sel.value = prev;
   });
 }
 
-function addSceneCard(initialTitle = '', initialText = '') {
+function addSceneCard(initialTitle = '', initialText = '', saved = null) {
   scenesState.counter += 1;
   const num = scenesState.counter;
   const sceneId = `scene_${Date.now()}_${num}`;
-  const title = initialTitle || `Adegan ${num}`;
+  const title = saved?.title || initialTitle || `Adegan ${num}`;
+  const text = saved?.text ?? initialText;
+  const engine = saved?.engine || 'ai';
+  const pitch = saved?.pitch ?? 1.0;
+  const rate = saved?.rate ?? 1.0;
+  const profileId = saved?.profileId || '';
 
   const card = document.createElement('div');
   card.className = 'scene-card';
@@ -1108,16 +1168,26 @@ function addSceneCard(initialTitle = '', initialText = '') {
     <div class="two-col">
       <div>
         <label>Profil Suara</label>
-        <select class="scene-profile-select">${getProfileOptionsHtml()}</select>
+        <select class="scene-profile-select" data-saved-profile="${escapeHtml(profileId)}">${getProfileOptionsHtml(profileId)}</select>
       </div>
       <div>
         <label>Mesin Suara</label>
         <select class="scene-engine-select">
-          <option value="ai">🤖 AI Voice Clone (Worker)</option>
-          <option value="free-auto">🔊 Neural Gratis MP3 (Otomatis)</option>
-          <option value="id-ID-ArdiNeural">🔊 Neural Gratis MP3 (Ardi - Pria)</option>
-          <option value="id-ID-GadisNeural">🔊 Neural Gratis MP3 (Gadis - Wanita)</option>
+          <option value="ai" ${engine === 'ai' ? 'selected' : ''}>🤖 AI Voice Clone (Worker)</option>
+          <option value="free-auto" ${engine === 'free-auto' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Otomatis)</option>
+          <option value="id-ID-ArdiNeural" ${engine === 'id-ID-ArdiNeural' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Ardi - Pria)</option>
+          <option value="id-ID-GadisNeural" ${engine === 'id-ID-GadisNeural' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Gadis - Wanita)</option>
         </select>
+      </div>
+    </div>
+    <div class="sliders-row" style="margin-bottom:0;">
+      <div class="slider-item">
+        <label>Pitch: <span class="scene-pitch-val">${Number(pitch).toFixed(2)}</span></label>
+        <input class="scene-pitch-input" type="range" min="0.6" max="1.6" step="0.05" value="${Number(pitch).toFixed(2)}" />
+      </div>
+      <div class="slider-item">
+        <label>Kecepatan: <span class="scene-rate-val">${Number(rate).toFixed(2)}</span></label>
+        <input class="scene-rate-input" type="range" min="0.6" max="1.5" step="0.05" value="${Number(rate).toFixed(2)}" />
       </div>
     </div>
     <div>
@@ -1128,7 +1198,7 @@ function addSceneCard(initialTitle = '', initialText = '') {
           <button type="button" class="btn btn-outline btn-sm scene-clear-btn">🗑️ Bersihkan</button>
         </div>
       </div>
-      <textarea class="scene-text-input" rows="3" placeholder="Tempelkan naskah untuk ${escapeHtml(title)}...">${escapeHtml(initialText)}</textarea>
+      <textarea class="scene-text-input" rows="3" placeholder="Tempelkan naskah untuk ${escapeHtml(title)}...">${escapeHtml(text)}</textarea>
     </div>
     <div class="action-row">
       <button type="button" class="btn btn-primary btn-sm scene-gen-btn">▶ Buat Audio Adegan Ini</button>
@@ -1137,8 +1207,25 @@ function addSceneCard(initialTitle = '', initialText = '') {
     <div class="scene-output hidden"></div>
   `;
 
+  card.querySelector('.scene-pitch-input').addEventListener('input', (e) => {
+    card.querySelector('.scene-pitch-val').textContent = Number(e.target.value).toFixed(2);
+    scheduleSaveSettings();
+  });
+  card.querySelector('.scene-rate-input').addEventListener('input', (e) => {
+    card.querySelector('.scene-rate-val').textContent = Number(e.target.value).toFixed(2);
+    scheduleSaveSettings();
+  });
+  card.querySelector('.scene-title-input').addEventListener('input', scheduleSaveSettings);
+  card.querySelector('.scene-profile-select').addEventListener('change', (e) => {
+    e.target.dataset.savedProfile = e.target.value;
+    scheduleSaveSettings();
+  });
+  card.querySelector('.scene-engine-select').addEventListener('change', scheduleSaveSettings);
+  card.querySelector('.scene-text-input').addEventListener('input', scheduleSaveSettings);
+
   card.querySelector('.scene-remove-btn').addEventListener('click', () => {
     card.remove();
+    scheduleSaveSettings();
   });
 
   card.querySelector('.scene-paste-btn').addEventListener('click', async () => {
@@ -1147,6 +1234,7 @@ function addSceneCard(initialTitle = '', initialText = '') {
       const clip = await navigator.clipboard.readText();
       if (!clip) return showToast('Clipboard kosong.');
       ta.value = clip;
+      scheduleSaveSettings();
       showToast('Naskah di-paste ke adegan.');
     } catch {
       ta.focus();
@@ -1158,6 +1246,7 @@ function addSceneCard(initialTitle = '', initialText = '') {
     const ta = card.querySelector('.scene-text-input');
     ta.value = '';
     ta.focus();
+    scheduleSaveSettings();
   });
 
   card.querySelector('.scene-gen-btn').addEventListener('click', () => generateSingleScene(card));
@@ -1169,6 +1258,8 @@ async function generateSingleScene(card) {
   const title = card.querySelector('.scene-title-input').value.trim() || 'Adegan';
   const profileId = card.querySelector('.scene-profile-select').value;
   const engine = card.querySelector('.scene-engine-select').value;
+  const pitch = Number(card.querySelector('.scene-pitch-input').value) || 1.0;
+  const rate = Number(card.querySelector('.scene-rate-input').value) || 1.0;
   const text = card.querySelector('.scene-text-input').value.trim();
   const btn = card.querySelector('.scene-gen-btn');
   const statusEl = card.querySelector('.scene-status-text');
@@ -1189,8 +1280,8 @@ async function generateSingleScene(card) {
       text,
       profileId,
       voiceName: engine === 'free-auto' ? '' : engine,
-      rate: Number($('ttsRate').value) || 1.0,
-      pitch: Number($('ttsPitch').value) || 1.0,
+      rate,
+      pitch,
       preview: false,
       sceneTitle: title
     };
@@ -1201,6 +1292,8 @@ async function generateSingleScene(card) {
         profileId,
         text,
         language: 'id',
+        rate,
+        pitch,
         preview: false,
         sceneTitle: title
       };
@@ -1245,7 +1338,10 @@ async function generateSingleScene(card) {
   }
 }
 
-$('btnAddScene').addEventListener('click', () => addSceneCard());
+$('btnAddScene').addEventListener('click', () => {
+  addSceneCard();
+  scheduleSaveSettings();
+});
 
 $('btnGenerateAllScenes').addEventListener('click', async () => {
   const cards = Array.from(document.querySelectorAll('.scene-card')).filter(
@@ -1279,16 +1375,78 @@ $('btnGenerateAllScenes').addEventListener('click', async () => {
   showToast(`${okCount} audio adegan terpisah siap di-download!`);
 });
 
-// Init 4 default scenes (Adegan 1 - 4)
-for (let i = 1; i <= 4; i++) {
-  addSceneCard(`Adegan ${i}`, '');
+// Auto-save global sliders & inputs
+['ttsPitch', 'ttsRate', 'neuralVoiceSelect', 'narrationText', 'beatPreset', 'volVocal', 'volMusic', 'vocalRate', 'reverbMix'].forEach((id) => {
+  const el = $(id);
+  if (el) {
+    el.addEventListener('input', scheduleSaveSettings);
+    el.addEventListener('change', scheduleSaveSettings);
+  }
+});
+
+async function loadSavedSettings() {
+  isRestoringSettings = true;
+  try {
+    const res = await fetch('/api/settings');
+    const s = await res.json();
+    if (s.theme) applyTheme(s.theme);
+    if (s.ttsPitch != null) {
+      $('ttsPitch').value = s.ttsPitch;
+      $('ttsPitchVal').textContent = Number(s.ttsPitch).toFixed(2);
+    }
+    if (s.ttsRate != null) {
+      $('ttsRate').value = s.ttsRate;
+      $('ttsRateVal').textContent = Number(s.ttsRate).toFixed(2);
+    }
+    if (s.neuralVoice != null) $('neuralVoiceSelect').value = s.neuralVoice;
+    if (s.narrationText) {
+      $('narrationText').value = s.narrationText;
+      updateNarrationStats();
+    }
+    if (s.beatPreset) {
+      $('beatPreset').value = s.beatPreset;
+      $('uploadMusicRow').classList.toggle('hidden', s.beatPreset !== 'upload');
+    }
+    if (s.volVocal != null) {
+      $('volVocal').value = s.volVocal;
+      $('volVocalVal').textContent = `${Math.round(s.volVocal * 100)}%`;
+    }
+    if (s.volMusic != null) {
+      $('volMusic').value = s.volMusic;
+      $('volMusicVal').textContent = `${Math.round(s.volMusic * 100)}%`;
+    }
+    if (s.vocalRate != null) {
+      $('vocalRate').value = s.vocalRate;
+      $('vocalRateVal').textContent = `${Number(s.vocalRate).toFixed(2)}x`;
+    }
+    if (s.reverbMix != null) {
+      $('reverbMix').value = s.reverbMix;
+      $('reverbVal').textContent = `${Math.round(s.reverbMix * 100)}%`;
+    }
+
+    $('scenesContainer').innerHTML = '';
+    scenesState.counter = 0;
+    if (Array.isArray(s.scenes) && s.scenes.length) {
+      s.scenes.forEach((sc, idx) => addSceneCard(`Adegan ${idx + 1}`, '', sc));
+    } else {
+      for (let i = 1; i <= 4; i++) addSceneCard(`Adegan ${i}`, '');
+    }
+  } catch {
+    $('scenesContainer').innerHTML = '';
+    scenesState.counter = 0;
+    for (let i = 1; i <= 4; i++) addSceneCard(`Adegan ${i}`, '');
+  } finally {
+    isRestoringSettings = false;
+  }
 }
 
 // Init
 drawIdleWaveform();
 checkHealth();
-loadProfiles();
-loadExports();
+loadSavedSettings().then(() => {
+  loadProfiles();
+  loadExports();
+});
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
