@@ -19,6 +19,24 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 SEED_VC_DIR = os.environ.get("SEED_VC_DIR", "/content/seed-vc")
 
 
+def patch_seed_vc_compat():
+    bigvgan_path = os.path.join(SEED_VC_DIR, "modules", "bigvgan", "bigvgan.py")
+    if not os.path.exists(bigvgan_path):
+        return
+    with open(bigvgan_path, "r", encoding="utf-8") as f:
+        src = f.read()
+    patched = src.replace("proxies: Optional[Dict],", "proxies: Optional[Dict] = None,")
+    patched = patched.replace("resume_download: bool,", "resume_download: bool = False,")
+    patched = patched.replace("proxies=proxies,\n", "")
+    patched = patched.replace("resume_download=resume_download,\n", "")
+    if patched != src:
+        with open(bigvgan_path, "w", encoding="utf-8") as f:
+            f.write(patched)
+
+
+patch_seed_vc_compat()
+
+
 def to_clean_wav(src_path: str, dst_path: str):
     subprocess.run(
         ["ffmpeg", "-y", "-i", src_path, "-ar", "24000", "-ac", "1", dst_path],
