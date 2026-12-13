@@ -1,11 +1,11 @@
 {
-  "name": "Voice & Music Studio (Gratis)",
-  "short_name": "VoiceStudio",
+  "name": "Clone Voice by Tenzu",
+  "short_name": "TenzuVoice",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0b0f17",
   "theme_color": "#0b0f17",
-  "description": "Studio suara buatan gratis: rekam suara, pembaca narasi panjang, dan mixer musik.",
+  "description": "Selamat Datang di Clone Voice by Tenzu — studio suara buatan gratis.",
   "icons": [
     {
       "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%233b82f6'/><text x='50' y='66' font-size='54' text-anchor='middle'>🎙️</text></svg>",

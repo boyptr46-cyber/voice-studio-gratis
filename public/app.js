@@ -40,30 +40,28 @@ async function checkHealth() {
   try {
     const res = await fetch('/api/health');
     const data = await res.json();
-    $('serverStatus').textContent = '● Server Node.js Aktif';
+    $('serverStatus').textContent = 'Server ✅';
+    $('serverStatus').className = 'badge badge-ok';
     if (data.aiWorkerUrl && !$('workerUrlInput').value) {
       $('workerUrlInput').value = data.aiWorkerUrl;
     }
     if (data.aiWorkerOnline) {
-      $('workerStatus').textContent = '✅ AI Worker Live';
+      $('workerStatus').textContent = 'Worker ✅';
       $('workerStatus').className = 'badge badge-ok';
-      $('workerCardBadge').textContent = '✅ Live (Terhubung)';
+      $('workerCardBadge').textContent = 'Worker ✅';
       $('workerCardBadge').className = 'badge badge-ok';
-    } else if (data.aiWorkerConfigured) {
-      $('workerStatus').textContent = '❌ AI Worker Offline';
-      $('workerStatus').className = 'badge badge-danger';
-      $('workerCardBadge').textContent = '❌ Offline';
-      $('workerCardBadge').className = 'badge badge-danger';
     } else {
-      $('workerStatus').textContent = '❌ AI Worker Belum Terhubung';
+      $('workerStatus').textContent = 'Worker ❌';
       $('workerStatus').className = 'badge badge-danger';
-      $('workerCardBadge').textContent = '❌ Belum Terhubung';
+      $('workerCardBadge').textContent = 'Worker ❌';
       $('workerCardBadge').className = 'badge badge-danger';
     }
   } catch {
-    $('serverStatus').textContent = '● Server Terputus';
-    $('serverStatus').className = 'badge badge-muted';
-    $('workerCardBadge').textContent = '❌ Terputus';
+    $('serverStatus').textContent = 'Server ❌';
+    $('serverStatus').className = 'badge badge-danger';
+    $('workerStatus').textContent = 'Worker ❌';
+    $('workerStatus').className = 'badge badge-danger';
+    $('workerCardBadge').textContent = 'Worker ❌';
     $('workerCardBadge').className = 'badge badge-danger';
   }
 }
