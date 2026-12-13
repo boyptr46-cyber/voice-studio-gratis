@@ -120,9 +120,13 @@
             </div>
 
             <div class="form-row">
-              <div class="label-between">
-                <label for="narrationText">Teks Naskah Narasi (Mendukung Teks Panjang / 1 Jam)</label>
-                <button id="btnSampleText" class="btn-link" type="button">Isi Contoh Naskah</button>
+              <div class="label-between" style="flex-wrap: wrap; gap: 8px; margin-bottom: 6px;">
+                <label for="narrationText" style="margin: 0;">Teks Naskah Narasi (Mendukung Teks Panjang / 1 Jam)</label>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <button id="btnPasteText" class="btn btn-outline" type="button" style="padding: 5px 10px; font-size: 0.78rem;">📋 Paste</button>
+                  <button id="btnClearText" class="btn btn-outline" type="button" style="padding: 5px 10px; font-size: 0.78rem;">🗑️ Bersihkan</button>
+                  <button id="btnSampleText" class="btn-link" type="button">Contoh</button>
+                </div>
               </div>
               <textarea id="narrationText" rows="6" placeholder="Tempelkan naskah panjang (hingga puluhan ribu kata / 1 jam)...">Selamat datang di Studio Suara Buatan. Sistem ini dirancang menggunakan Node.js secara gratis untuk merekam suara, membacakan narasi, dan memproduksi musik.</textarea>
               <div id="narrationStats" class="narration-stats">0 kata • Estimasi durasi ~0 menit (Auto-Chunking aktif)</div>

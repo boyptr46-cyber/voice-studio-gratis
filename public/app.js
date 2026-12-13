@@ -562,6 +562,29 @@ function speakNextChunk() {
 $('narrationText').addEventListener('input', updateNarrationStats);
 $('ttsRate').addEventListener('input', updateNarrationStats);
 
+$('btnPasteText').addEventListener('click', async () => {
+  try {
+    const clip = await navigator.clipboard.readText();
+    if (!clip) {
+      showToast('Clipboard kosong.');
+      return;
+    }
+    $('narrationText').value = clip;
+    updateNarrationStats();
+    showToast('Naskah berhasil di-paste!');
+  } catch {
+    $('narrationText').focus();
+    showToast('Izin clipboard ditolak browser. Tekan lama di kotak teks lalu pilih Tempel.');
+  }
+});
+
+$('btnClearText').addEventListener('click', () => {
+  $('narrationText').value = '';
+  $('narrationText').focus();
+  updateNarrationStats();
+  showToast('Kotak teks dibersihkan.');
+});
+
 $('btnSampleText').addEventListener('click', () => {
   $('narrationText').value =
     'Halo semuanya! Ini adalah percobaan studio suara buatan berbasis Node.js.\n\nDengan fitur Auto-Chunking ini, Anda bisa menempelkan naskah narasi panjang hingga 1 jam atau puluhan ribu kata. Sistem akan memecah teks per kalimat secara otomatis dan membacakannya berurutan tanpa terputus.';
