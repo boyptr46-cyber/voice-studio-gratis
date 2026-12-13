@@ -240,11 +240,18 @@
         <div class="card info-card">
           <div class="label-between" style="margin-bottom: 8px;">
             <h3 style="margin: 0;">Hubungkan AI Worker (Colab / PC)</h3>
-            <span id="workerCardBadge" class="badge badge-danger">❌ Offline</span>
+            <span id="workerCardBadge" class="badge badge-danger">Worker ❌</span>
           </div>
-          <p class="hint">Jalankan <code>Colab_Voice_Worker.ipynb</code> di Google Colab gratis atau <code>worker.py</code> di PC, lalu tempel URL-nya di sini agar langsung bisa kloning suara asli &amp; download WAV.</p>
+          <p class="hint">Ketuk tombol di bawah untuk membuka Google Colab, lalu klik <strong>Runtime → Run all</strong>. Colab akan otomatis tersambung ke sini.</p>
+          <a
+            href="https://colab.research.google.com/github/boyptr46-cyber/voice-studio-gratis/blob/main/python_worker/Colab_Voice_Worker.ipynb"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-primary"
+            style="width: 100%; justify-content: center; text-decoration: none; margin-bottom: 10px;"
+          >🚀 Buka Google Colab (Nyalakan Worker)</a>
           <div class="form-row">
-            <input id="workerUrlInput" type="text" placeholder="https://xxxx.trycloudflare.com" />
+            <input id="workerUrlInput" type="text" placeholder="https://xxxx.trycloudflare.com (otomatis / manual)" />
           </div>
           <button id="btnConnectWorker" class="btn btn-accent" style="width: 100%; justify-content: center;">🔌 Hubungkan AI Worker</button>
         </div>

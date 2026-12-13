@@ -54,7 +54,7 @@ def run_seed_vc(source_wav: str, target_wav: str, out_dir: str, singing: bool = 
         "--source", source_wav,
         "--target", target_wav,
         "--output", out_dir,
-        "--diffusion-steps", "35" if not singing else "45",
+        "--diffusion-steps", "25" if not singing else "35",
         "--length-adjust", "1.0",
         "--inference-cfg-rate", "0.7",
         "--f0-condition", "True" if singing else "False",

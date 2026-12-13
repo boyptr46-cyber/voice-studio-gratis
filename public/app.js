@@ -708,8 +708,13 @@ $('btnNarrateAI').addEventListener('click', async () => {
   const profileId = $('narratorProfile').value;
   const text = $('narrationText').value.trim();
   const box = $('aiNarrateResult');
+  const btn = $('btnNarrateAI');
+  if (!text) return showToast('Masukkan teks narasi terlebih dahulu.');
+
+  btn.disabled = true;
+  btn.textContent = '⏳ Memproses AI Clone...';
   box.classList.remove('hidden');
-  box.innerHTML = '⏳ Menghubungi AI Voice Cloning Worker...';
+  box.innerHTML = '⏳ Sedang memproses suara kloning AI (proses pertama butuh ~30–60 detik untuk mengunduh model)...';
 
   try {
     const res = await fetch('/api/ai/narrate', {
@@ -717,14 +722,24 @@ $('btnNarrateAI').addEventListener('click', async () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profileId, text, language: 'id', preview: true })
     });
-    const data = await res.json();
+    const raw = await res.text();
+    let data = null;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      box.innerHTML = `<strong>⏳ Proses AI terlalu lama / terputus (HTTP ${res.status}):</strong> Server Colab mungkin sedang mengunduh model pertama kali atau runtime terputus. Cek status <strong>Worker ✅</strong> lalu klik Preview lagi.`;
+      return;
+    }
     if (!res.ok) {
-      box.innerHTML = `<strong>Mode AI Worker belum aktif:</strong> ${escapeHtml(data.error)}<br><small>${escapeHtml(data.hint || '')}</small>`;
+      box.innerHTML = `<strong>Worker Error:</strong> ${escapeHtml(data.error || 'Terjadi kesalahan')}<br><small>${escapeHtml(data.hint || '')}</small>`;
       return;
     }
     renderNarrationPreview(data);
   } catch (err) {
     box.innerHTML = `Gagal memproses: ${escapeHtml(err.message)}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🤖 Preview AI Voice Clone (Colab/PC)';
   }
 });
 
