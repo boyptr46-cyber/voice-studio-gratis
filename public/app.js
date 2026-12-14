@@ -163,11 +163,13 @@ function renderProfiles() {
   const list = $('profilesList');
   const navSelect = $('narratorProfile');
   const musSelect = $('musicProfile');
+  const stsSelect = $('stsTargetProfile');
 
   if (!state.profiles.length) {
     list.innerHTML = '<p class="empty-text">Belum ada profil suara. Silakan rekam atau unggah sampel di atas.</p>';
     navSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
     musSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
+    if (stsSelect) stsSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
     if (typeof refreshSceneVoiceOptions === 'function') refreshSceneVoiceOptions();
     return;
   }
@@ -191,6 +193,7 @@ function renderProfiles() {
     .join('');
   navSelect.innerHTML = optionsHtml;
   musSelect.innerHTML = optionsHtml;
+  if (stsSelect) stsSelect.innerHTML = optionsHtml;
   syncPitchFromSelectedProfile();
   if (typeof refreshSceneVoiceOptions === 'function') refreshSceneVoiceOptions();
 }
@@ -1570,6 +1573,302 @@ async function checkAutoConnectWorkerFromUrl() {
   } finally {
     window.history.replaceState({}, document.title, window.location.pathname);
   }
+}
+
+// TAB 4: SPEECH-TO-SPEECH / VOICE CHANGER
+const stsState = {
+  sourceBlob: null,
+  sourceName: 'rekaman_sumber.wav',
+  recorder: null,
+  chunks: [],
+  timerId: null,
+  startMs: 0
+};
+
+const STS_PRESETS = {
+  deep: { pitch: 0.82, bass: 8, echo: 0.15 },
+  high: { pitch: 1.24, bass: -4, echo: 0.1 },
+  radio: { pitch: 0.96, bass: 4, echo: 0.08 },
+  horror: { pitch: 0.72, bass: 10, echo: 0.55 },
+  robot: { pitch: 0.95, bass: 2, echo: 0.2 },
+  chipmunk: { pitch: 1.5, bass: -8, echo: 0.05 }
+};
+
+function updateStsSliderLabels() {
+  $('stsPitchVal').textContent = Number($('stsPitch').value).toFixed(2);
+  const b = Number($('stsBass').value);
+  $('stsBassVal').textContent = `${b >= 0 ? '+' : ''}${b} dB`;
+  $('stsEchoVal').textContent = `${Math.round(Number($('stsEcho').value) * 100)}%`;
+}
+
+if ($('stsMode')) {
+  $('stsMode').addEventListener('change', (e) => {
+    const isLocal = e.target.value === 'local';
+    $('stsPresetWrap').classList.toggle('hidden', !isLocal);
+    $('stsTargetWrap').classList.toggle('hidden', isLocal);
+  });
+
+  $('stsPreset').addEventListener('change', (e) => {
+    const p = STS_PRESETS[e.target.value];
+    if (!p) return;
+    $('stsPitch').value = p.pitch;
+    $('stsBass').value = p.bass;
+    $('stsEcho').value = p.echo;
+    updateStsSliderLabels();
+  });
+
+  ['stsPitch', 'stsBass', 'stsEcho'].forEach((id) => {
+    $(id).addEventListener('input', () => {
+      updateStsSliderLabels();
+      $('stsPreset').value = 'custom';
+    });
+  });
+
+  $('btnStsRecord').addEventListener('click', async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stsState.chunks = [];
+      const rec = new MediaRecorder(stream);
+      stsState.recorder = rec;
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) stsState.chunks.push(e.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(stsState.chunks, { type: rec.mimeType || 'audio/webm' });
+        stsState.sourceBlob = blob;
+        stsState.sourceName = 'rekaman_sts.webm';
+        $('stsSourceAudio').src = URL.createObjectURL(blob);
+        $('stsSourceBox').classList.remove('hidden');
+        showToast('Audio sumber siap diubah!');
+      };
+      rec.start();
+      stsState.startMs = Date.now();
+      $('stsTimer').textContent = '00:00';
+      stsState.timerId = setInterval(() => {
+        const sec = Math.floor((Date.now() - stsState.startMs) / 1000);
+        $('stsTimer').textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      }, 250);
+      $('btnStsRecord').disabled = true;
+      $('btnStsStop').disabled = false;
+    } catch (err) {
+      showToast(`Mikrofon tidak tersedia: ${err.message}`);
+    }
+  });
+
+  $('btnStsStop').addEventListener('click', () => {
+    clearInterval(stsState.timerId);
+    if (stsState.recorder && stsState.recorder.state !== 'inactive') {
+      stsState.recorder.stop();
+    }
+    $('btnStsRecord').disabled = false;
+    $('btnStsStop').disabled = true;
+  });
+
+  $('stsUploadFile').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    stsState.sourceBlob = file;
+    stsState.sourceName = file.name;
+    $('stsSourceAudio').src = URL.createObjectURL(file);
+    $('stsSourceBox').classList.remove('hidden');
+    showToast('File audio sumber dimuat!');
+  });
+
+  $('btnRunSts').addEventListener('click', async () => {
+    if (!stsState.sourceBlob) {
+      return showToast('Rekam atau upload audio sumber terlebih dahulu.');
+    }
+
+    const mode = $('stsMode').value;
+    const preset = $('stsPreset').value;
+    const pitch = Number($('stsPitch').value) || 1.0;
+    const bassDb = Number($('stsBass').value) || 0;
+    const echoMix = Number($('stsEcho').value) || 0;
+    const box = $('stsResultBox');
+    const btn = $('btnRunSts');
+
+    btn.disabled = true;
+    btn.textContent = '⏳ Mengubah Suara...';
+    box.classList.remove('hidden');
+
+    try {
+      if (mode === 'local') {
+        box.innerHTML = '⏳ Merender efek Voice Changer lokal di HP...';
+        const arrBuf = await stsState.sourceBlob.arrayBuffer();
+        const tmpCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const decoded = await tmpCtx.decodeAudioData(arrBuf.slice(0));
+        tmpCtx.close();
+
+        const outDur = Math.max(0.5, decoded.duration / pitch + (echoMix > 0 ? 1.2 : 0.2));
+        const offline = new OfflineAudioContext(2, Math.ceil(44100 * outDur), 44100);
+        const src = offline.createBufferSource();
+        src.buffer = decoded;
+        src.playbackRate.value = pitch;
+
+        const bassFilter = offline.createBiquadFilter();
+        bassFilter.type = 'lowshelf';
+        bassFilter.frequency.value = 220;
+        bassFilter.gain.value = bassDb;
+
+        let lastNode = bassFilter;
+        src.connect(bassFilter);
+
+        if (preset === 'radio') {
+          const bp = offline.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = 1400;
+          bp.Q.value = 1.1;
+          lastNode.connect(bp);
+          lastNode = bp;
+        } else if (preset === 'robot') {
+          const ringGain = offline.createGain();
+          ringGain.gain.value = 0.0;
+          const osc = offline.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.value = 55;
+          const oscGain = offline.createGain();
+          oscGain.gain.value = 0.85;
+          osc.connect(oscGain).connect(ringGain.gain);
+          osc.start(0);
+          osc.stop(outDur);
+          lastNode.connect(ringGain);
+          lastNode = ringGain;
+        }
+
+        lastNode.connect(offline.destination);
+        if (echoMix > 0) {
+          const conv = offline.createConvolver();
+          conv.buffer = createImpulseResponse(offline, preset === 'horror' ? 2.8 : 1.4, preset === 'horror' ? 1.8 : 2.6);
+          const wet = offline.createGain();
+          wet.gain.value = echoMix;
+          lastNode.connect(conv).connect(wet).connect(offline.destination);
+        }
+
+        src.start(0);
+        const rendered = await offline.startRendering();
+        const wavBlob = audioBufferToWavBlob(rendered);
+        const previewUrl = URL.createObjectURL(wavBlob);
+
+        box.innerHTML = `
+          <div class="label-between">
+            <strong>🎧 Preview Voice Changer Lokal (${escapeHtml(preset.toUpperCase())})</strong>
+          </div>
+          <audio controls autoplay src="${previewUrl}" style="margin:8px 0;"></audio>
+          <div class="action-row">
+            <button id="btnConfirmStsLocal" class="btn btn-primary" type="button">✅ Fixkan &amp; Simpan WAV</button>
+          </div>
+        `;
+
+        $('btnConfirmStsLocal').addEventListener('click', async () => {
+          const cBtn = $('btnConfirmStsLocal');
+          cBtn.disabled = true;
+          cBtn.textContent = 'Menyimpan...';
+          const form = new FormData();
+          form.append('title', `Voice Changer (${preset})`);
+          form.append('type', 'local-sts');
+          form.append('profileName', `Efek ${preset}`);
+          form.append('audio', wavBlob, `voice_changer_${preset}.wav`);
+          const res = await fetch('/api/exports', { method: 'POST', body: form });
+          const saved = await res.json();
+          if (res.ok) {
+            box.innerHTML = `
+              <div class="label-between">
+                <strong>✅ Tersimpan (${escapeHtml(saved.title)})</strong>
+                <a class="btn-link" href="${saved.audioUrl}" download="${saved.filename}">⬇ Download WAV</a>
+              </div>
+              <audio controls src="${saved.audioUrl}" style="margin-top:8px;"></audio>
+            `;
+            showToast('Hasil Voice Changer disimpan & siap download!');
+            await loadExports();
+          } else {
+            showToast('Gagal menyimpan hasil.');
+            cBtn.disabled = false;
+            cBtn.textContent = '✅ Fixkan & Simpan WAV';
+          }
+        });
+      } else {
+        const endpoint = mode === 'fish' ? '/api/fish/sts' : '/api/ai/sts';
+        const profileId = $('stsTargetProfile').value;
+        box.innerHTML =
+          mode === 'fish'
+            ? '⏳ Memproses Speech-to-Speech via Fish Audio (Transkrip → Kloning Suara Fasih ID)...'
+            : '⏳ Memproses Voice Conversion murni via Colab Seed-VC...';
+
+        const form = new FormData();
+        form.append('audio', stsState.sourceBlob, stsState.sourceName);
+        form.append('profileId', profileId);
+        form.append('pitch', String(pitch));
+        form.append('preview', 'true');
+
+        const res = await fetch(endpoint, { method: 'POST', body: form });
+        const raw = await res.text();
+        let data = null;
+        try {
+          data = JSON.parse(raw);
+        } catch {
+          box.innerHTML = `<strong>Gagal (HTTP ${res.status}):</strong> Timeout atau server terputus.`;
+          return;
+        }
+        if (!res.ok) {
+          box.innerHTML = `<strong>Error:</strong> ${escapeHtml(data.error || 'Gagal')}<br><small>${escapeHtml(data.hint || '')}</small>`;
+          return;
+        }
+
+        const transcriptHtml = data.transcript
+          ? `<p class="hint" style="margin:6px 0;"><strong>Teks terdeteksi:</strong> "${escapeHtml(data.transcript)}"</p>`
+          : '';
+
+        box.innerHTML = `
+          <div class="label-between">
+            <strong>🎧 Review Preview (${escapeHtml(data.title)})</strong>
+          </div>
+          ${transcriptHtml}
+          <audio controls autoplay src="${data.audioUrl}" style="margin:8px 0;"></audio>
+          <div class="action-row">
+            <button id="btnConfirmStsServer" class="btn btn-primary" type="button">✅ Fixkan &amp; Simpan untuk Download</button>
+          </div>
+        `;
+
+        $('btnConfirmStsServer').addEventListener('click', async () => {
+          const cBtn = $('btnConfirmStsServer');
+          cBtn.disabled = true;
+          cBtn.textContent = 'Menyimpan...';
+          const cRes = await fetch('/api/exports/confirm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              filename: data.filename,
+              title: data.title,
+              type: data.type,
+              profileName: data.profileName
+            })
+          });
+          const saved = await cRes.json();
+          if (cRes.ok) {
+            box.innerHTML = `
+              <div class="label-between">
+                <strong>✅ Tersimpan (${escapeHtml(saved.title)})</strong>
+                <a class="btn-link" href="${saved.audioUrl}" download="${saved.filename}">⬇ Download Audio</a>
+              </div>
+              <audio controls src="${saved.audioUrl}" style="margin-top:8px;"></audio>
+            `;
+            showToast('Voice Changer difixkan & siap download!');
+            await loadExports();
+          } else {
+            showToast(saved.error || 'Gagal menyimpan.');
+            cBtn.disabled = false;
+            cBtn.textContent = '✅ Fixkan & Simpan untuk Download';
+          }
+        });
+      }
+    } catch (err) {
+      box.innerHTML = `Gagal memproses: ${escapeHtml(err.message)}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🎭 Preview Hasil Voice Changer';
+    }
+  });
 }
 
 // Init

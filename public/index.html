@@ -37,7 +37,8 @@
       <button class="tab-btn active" data-tab="tab-record">🎙️ 1. Rekam Suara</button>
       <button class="tab-btn" data-tab="tab-narrator">📖 2. Narasi</button>
       <button class="tab-btn" data-tab="tab-scenes">🎬 3. Multi-Adegan</button>
-      <button class="tab-btn" data-tab="tab-music">🎵 4. Studio Musik</button>
+      <button class="tab-btn" data-tab="tab-sts">🎭 4. Voice Changer</button>
+      <button class="tab-btn" data-tab="tab-music">🎵 5. Studio Musik</button>
     </nav>
 
     <main class="main-grid">
@@ -272,6 +273,78 @@
             </div>
 
             <div id="scenesContainer" class="scenes-stack"></div>
+          </div>
+        </div>
+
+        <!-- TAB 4: SPEECH-TO-SPEECH / VOICE CHANGER -->
+        <div id="tab-sts" class="tab-panel">
+          <div class="card">
+            <h2>🎭 Speech-to-Speech / Voice Changer</h2>
+            <p class="hint">Rekam suara bicara Anda atau unggah file audio, lalu ubah menjadi suara lain (efek lokal gratis instan, Fish Audio Fasih ID, atau AI Conversion Seed-VC).</p>
+
+            <div class="recorder-box">
+              <div class="recorder-controls">
+                <button id="btnStsRecord" class="btn btn-danger" type="button">● Rekam Audio Sumber</button>
+                <button id="btnStsStop" class="btn btn-secondary" type="button" disabled>■ Stop</button>
+                <label class="btn btn-outline file-label">
+                  📁 Upload Audio
+                  <input id="stsUploadFile" type="file" accept="audio/*" hidden />
+                </label>
+                <span id="stsTimer" class="timer">00:00</span>
+              </div>
+              <div id="stsSourceBox" class="hidden" style="margin-top: 12px;">
+                <label>Audio Sumber (Asli):</label>
+                <audio id="stsSourceAudio" controls></audio>
+              </div>
+            </div>
+
+            <div class="form-row two-col">
+              <div>
+                <label for="stsMode">Mode Pengubah Suara</label>
+                <select id="stsMode">
+                  <option value="local">🎛️ Efek Lokal Gratis (Instan di HP)</option>
+                  <option value="fish">🐟 Fish Audio Speech-to-Speech (Fasih ID)</option>
+                  <option value="ai">🤖 AI Voice Conversion (Colab Seed-VC)</option>
+                </select>
+              </div>
+              <div id="stsPresetWrap">
+                <label for="stsPreset">Preset Efek Suara</label>
+                <select id="stsPreset">
+                  <option value="deep">🎙️ Pria Berat / Narator Film</option>
+                  <option value="high">👩 Suara Tinggi / Cerah</option>
+                  <option value="radio">📻 Radio / Podcast Hangat</option>
+                  <option value="horror">👻 Misteri / Horor (Echo Dalam)</option>
+                  <option value="robot">🤖 Robot / Sci-Fi</option>
+                  <option value="chipmunk">🐿️ Chipmunk / Kartun</option>
+                  <option value="custom">🎛️ Custom (Atur Slider Sendiri)</option>
+                </select>
+              </div>
+              <div id="stsTargetWrap" class="hidden">
+                <label for="stsTargetProfile">Profil Suara Target (Clone)</label>
+                <select id="stsTargetProfile"></select>
+              </div>
+            </div>
+
+            <div class="sliders-row">
+              <div class="slider-item">
+                <label>Pitch / Nada: <span id="stsPitchVal">0.85</span></label>
+                <input id="stsPitch" type="range" min="0.55" max="1.65" step="0.05" value="0.85" />
+              </div>
+              <div class="slider-item">
+                <label>Bass (Low EQ): <span id="stsBassVal">+6 dB</span></label>
+                <input id="stsBass" type="range" min="-12" max="15" step="1" value="6" />
+              </div>
+              <div class="slider-item">
+                <label>Echo / Reverb: <span id="stsEchoVal">15%</span></label>
+                <input id="stsEcho" type="range" min="0" max="0.8" step="0.05" value="0.15" />
+              </div>
+            </div>
+
+            <div class="action-row">
+              <button id="btnRunSts" class="btn btn-primary" type="button">🎭 Preview Hasil Voice Changer</button>
+            </div>
+
+            <div id="stsResultBox" class="result-box hidden"></div>
           </div>
         </div>
       </section>

@@ -178,6 +178,49 @@ async def cover(
         shutil.rmtree(out_dir, ignore_errors=True)
 
 
+@app.post("/sts")
+async def sts(
+    audio: UploadFile = File(...),
+    speaker_wav: UploadFile = File(...),
+    pitch: float = Form(1.0),
+):
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".audio") as ref_raw:
+        ref_raw.write(await speaker_wav.read())
+        ref_raw_path = ref_raw.name
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".audio") as src_raw:
+        src_raw.write(await audio.read())
+        src_raw_path = src_raw.name
+
+    ref_wav_path = tempfile.mktemp(suffix=".wav")
+    src_wav_path = tempfile.mktemp(suffix=".wav")
+    out_dir = tempfile.mkdtemp(prefix="seedvc_sts_")
+
+    try:
+        to_clean_wav(ref_raw_path, ref_wav_path)
+        to_clean_wav(src_raw_path, src_wav_path)
+
+        semi_tone_shift = int(round((float(pitch) - 1.0) * 10))
+        out_wav = run_seed_vc(
+            src_wav_path,
+            ref_wav_path,
+            out_dir,
+            singing=False,
+            length_adjust=1.0,
+            semi_tone_shift=semi_tone_shift,
+        )
+        final_copy = tempfile.mktemp(suffix=".wav")
+        shutil.copyfile(out_wav, final_copy)
+        return FileResponse(final_copy, media_type="audio/wav", filename="ai_sts_seedvc.wav")
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"error": str(exc)})
+    finally:
+        for p in (ref_raw_path, src_raw_path, ref_wav_path, src_wav_path):
+            if os.path.exists(p):
+                os.remove(p)
+        shutil.rmtree(out_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)

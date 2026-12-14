@@ -554,6 +554,182 @@ app.post('/api/fish/narrate', async (req, res) => {
   }
 });
 
+// Fish Audio Speech-to-Speech (ASR -> Cloned Voice TTS)
+app.post('/api/fish/sts', uploadMemory.single('audio'), async (req, res) => {
+  if (!fishApiKey) {
+    return res.status(503).json({
+      error: 'Fish Audio API Key belum dimasukkan.',
+      hint: 'Tempel API Key Fish Audio Anda di sidebar lalu klik Simpan & Tes.'
+    });
+  }
+  if (!req.file) {
+    return res.status(400).json({ error: 'Audio sumber wajib direkam atau diunggah.' });
+  }
+
+  const profileId = req.body.profileId || '';
+  const rate = Number(req.body.rate) || 1.0;
+  const preview = req.body.preview !== 'false';
+
+  const profiles = readJson(PROFILES_DB, []);
+  const profile = profiles.find((p) => p.id === profileId);
+
+  try {
+    // 1. Transkrip audio sumber via Fish Audio ASR
+    const asrForm = new FormData();
+    asrForm.append('audio', new Blob([req.file.buffer]), req.file.originalname || 'input.wav');
+    asrForm.append('language', 'id');
+    asrForm.append('ignore_timestamps', 'true');
+
+    const asrRes = await fetch('https://api.fish.audio/v1/asr', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${fishApiKey}`,
+        model: 'transcribe-2-pro'
+      },
+      body: asrForm
+    });
+
+    if (!asrRes.ok) {
+      const errText = await asrRes.text();
+      return res.status(asrRes.status).json({
+        error: `Fish ASR Error (${asrRes.status}): ${errText}`
+      });
+    }
+
+    const asrJson = await asrRes.json();
+    const transcript = (asrJson.text || '').trim();
+    if (!transcript) {
+      return res.status(400).json({ error: 'Tidak ada ucapan yang terdeteksi dari audio tersebut.' });
+    }
+
+    // 2. Ucapkan ulang dengan suara profil target via Fish Audio TTS
+    const referenceId = profile ? await ensureFishVoiceId(profile, profiles) : null;
+    const chunks = splitTextForEdgeTts(transcript, 1200);
+    const mp3Buffers = [];
+    const safeSpeed = Math.max(0.5, Math.min(2.0, rate));
+
+    for (const chunk of chunks) {
+      const bodyObj = {
+        text: chunk,
+        format: 'mp3',
+        mp3_bitrate: 128,
+        language: 'id',
+        prosody: { speed: safeSpeed, volume: 0 }
+      };
+      if (referenceId) bodyObj.reference_id = referenceId;
+
+      const fishRes = await fetch('https://api.fish.audio/v1/tts', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${fishApiKey}`,
+          'Content-Type': 'application/json',
+          model: fishModel || 's3-pro-free'
+        },
+        body: JSON.stringify(bodyObj)
+      });
+
+      if (!fishRes.ok) {
+        const errText = await fishRes.text();
+        return res.status(fishRes.status).json({ error: `Fish TTS Error (${fishRes.status}): ${errText}` });
+      }
+      mp3Buffers.push(Buffer.from(await fishRes.arrayBuffer()));
+    }
+
+    const outName = `fish_sts_${Date.now()}.mp3`;
+    const targetDir = preview ? PREVIEWS_DIR : EXPORTS_DIR;
+    fs.writeFileSync(path.join(targetDir, outName), Buffer.concat(mp3Buffers));
+
+    const item = {
+      id: `exp_${Date.now()}`,
+      preview,
+      transcript,
+      title: `Voice Changer Fish (${profile ? profile.name : 'Default'})`,
+      type: 'fish-sts',
+      profileName: profile ? profile.name : 'Fish Audio',
+      filename: outName,
+      audioUrl: `/uploads/${preview ? 'previews' : 'exports'}/${outName}`,
+      createdAt: new Date().toISOString()
+    };
+
+    if (!preview) {
+      const exportsList = readJson(EXPORTS_DB, []);
+      exportsList.unshift(item);
+      writeJson(EXPORTS_DB, exportsList);
+    }
+
+    res.json(item);
+  } catch (err) {
+    res.status(502).json({ error: `Gagal Fish Speech-to-Speech: ${err.message}` });
+  }
+});
+
+// Pure Speech-to-Speech Voice Conversion via Colab Seed-VC Worker
+app.post('/api/ai/sts', uploadMemory.single('audio'), async (req, res) => {
+  if (!aiWorkerUrl) {
+    return res.status(503).json({
+      error: 'AI Worker (Colab) belum terhubung.',
+      hint: 'Nyalakan Google Colab Worker untuk konversi suara murni (Seed-VC), atau gunakan Mode Voice Changer Lokal / Fish Audio.'
+    });
+  }
+  if (!req.file) {
+    return res.status(400).json({ error: 'Audio sumber wajib direkam atau diunggah.' });
+  }
+
+  const profiles = readJson(PROFILES_DB, []);
+  const profile = profiles.find((p) => p.id === req.body.profileId);
+  if (!profile) {
+    return res.status(404).json({ error: 'Pilih Profil Suara target terlebih dahulu.' });
+  }
+
+  const preview = req.body.preview !== 'false';
+  const pitch = Number(req.body.pitch) || 1.0;
+
+  try {
+    const profilePath = path.join(PROFILES_DIR, profile.filename);
+    const profileBuffer = fs.readFileSync(profilePath);
+    const formData = new FormData();
+    formData.append('audio', new Blob([req.file.buffer]), req.file.originalname || 'source.wav');
+    formData.append('speaker_wav', new Blob([profileBuffer]), profile.filename);
+    formData.append('pitch', String(pitch));
+
+    const workerRes = await fetch(`${aiWorkerUrl}/sts`, {
+      method: 'POST',
+      body: formData
+    });
+
+    if (!workerRes.ok) {
+      const errText = await workerRes.text();
+      return res.status(workerRes.status).json({ error: `Worker error: ${errText}` });
+    }
+
+    const arrayBuffer = await workerRes.arrayBuffer();
+    const outName = `ai_sts_${Date.now()}.wav`;
+    const targetDir = preview ? PREVIEWS_DIR : EXPORTS_DIR;
+    fs.writeFileSync(path.join(targetDir, outName), Buffer.from(arrayBuffer));
+
+    const item = {
+      id: `exp_${Date.now()}`,
+      preview,
+      title: `Voice Changer AI (${profile.name})`,
+      type: 'ai-sts',
+      profileName: profile.name,
+      filename: outName,
+      audioUrl: `/uploads/${preview ? 'previews' : 'exports'}/${outName}`,
+      createdAt: new Date().toISOString()
+    };
+
+    if (!preview) {
+      const exportsList = readJson(EXPORTS_DB, []);
+      exportsList.unshift(item);
+      writeJson(EXPORTS_DB, exportsList);
+    }
+
+    res.json(item);
+  } catch (err) {
+    res.status(502).json({ error: `Gagal menghubungi AI Worker: ${err.message}` });
+  }
+});
+
 // AI Voice Cloning Proxy (Optional Free Python Worker: Seed-VC)
 app.post('/api/ai/narrate', async (req, res) => {
   const { profileId, text, language = 'id', preview = true, sceneTitle = '', rate = 1.0, pitch = 1.0 } = req.body || {};
