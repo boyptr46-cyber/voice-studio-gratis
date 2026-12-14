@@ -50,11 +50,29 @@ async function checkHealth() {
       $('workerStatus').className = 'badge badge-ok';
       $('workerCardBadge').textContent = 'Worker ✅';
       $('workerCardBadge').className = 'badge badge-ok';
+    } else if (data.fishConfigured) {
+      $('workerStatus').textContent = 'Fish ✅';
+      $('workerStatus').className = 'badge badge-ok';
+      $('workerCardBadge').textContent = 'Worker ❌';
+      $('workerCardBadge').className = 'badge badge-danger';
     } else {
       $('workerStatus').textContent = 'Worker ❌';
       $('workerStatus').className = 'badge badge-danger';
       $('workerCardBadge').textContent = 'Worker ❌';
       $('workerCardBadge').className = 'badge badge-danger';
+    }
+
+    if ($('fishCardBadge')) {
+      if (data.fishConfigured) {
+        $('fishCardBadge').textContent = `Fish ✅ (${data.fishModel || 's3-pro-free'})`;
+        $('fishCardBadge').className = 'badge badge-ok';
+      } else {
+        $('fishCardBadge').textContent = 'Fish ❌';
+        $('fishCardBadge').className = 'badge badge-danger';
+      }
+    }
+    if ($('fishModelSelect') && data.fishModel) {
+      $('fishModelSelect').value = data.fishModel;
     }
   } catch {
     $('serverStatus').textContent = 'Server ❌';
@@ -64,6 +82,38 @@ async function checkHealth() {
     $('workerCardBadge').textContent = 'Worker ❌';
     $('workerCardBadge').className = 'badge badge-danger';
   }
+}
+
+if ($('btnSaveFish')) {
+  $('btnSaveFish').addEventListener('click', async () => {
+    const apiKey = $('fishApiKeyInput').value.trim();
+    const model = $('fishModelSelect').value;
+    const btn = $('btnSaveFish');
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan & Mengecek...';
+    try {
+      const res = await fetch('/api/config/fish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey, model })
+      });
+      const data = await res.json();
+      if (!apiKey) {
+        showToast('API Key Fish Audio dihapus.');
+      } else if (data.valid) {
+        $('fishApiKeyInput').value = '';
+        showToast(`✅ Fish Audio aktif (${data.fishModel})! Tersimpan permanen di HP.`);
+      } else {
+        showToast(`⚠️ Key tersimpan, tapi tes koneksi gagal (HTTP ${data.status || 'error'}). Cek kembali API Key.`);
+      }
+      await checkHealth();
+    } catch (err) {
+      showToast(`Gagal: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🐟 Simpan & Tes Fish Audio';
+    }
+  });
 }
 
 $('btnConnectWorker').addEventListener('click', async () => {
@@ -749,6 +799,52 @@ $('btnStopSpeak').addEventListener('click', () => {
 
 updateNarrationStats();
 
+if ($('btnNarrateFish')) {
+  $('btnNarrateFish').addEventListener('click', async () => {
+    const profileId = $('narratorProfile').value;
+    const text = $('narrationText').value.trim();
+    const box = $('aiNarrateResult');
+    const btn = $('btnNarrateFish');
+    if (!text) return showToast('Masukkan teks narasi terlebih dahulu.');
+
+    btn.disabled = true;
+    btn.textContent = '⏳ Memproses Fish Clone...';
+    box.classList.remove('hidden');
+    box.innerHTML = '⏳ Sedang memproses kloning suara via Fish Audio API (Bahasa Indonesia)...';
+
+    try {
+      const res = await fetch('/api/fish/narrate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profileId,
+          text,
+          rate: Number($('ttsRate').value) || 1.0,
+          preview: true
+        })
+      });
+      const raw = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        box.innerHTML = `<strong>Gagal (HTTP ${res.status}):</strong> Respon server tidak valid.`;
+        return;
+      }
+      if (!res.ok) {
+        box.innerHTML = `<strong>Fish Audio Error:</strong> ${escapeHtml(data.error || 'Terjadi kesalahan')}<br><small>${escapeHtml(data.hint || '')}</small>`;
+        return;
+      }
+      renderNarrationPreview(data);
+    } catch (err) {
+      box.innerHTML = `Gagal memproses: ${escapeHtml(err.message)}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🐟 Preview Fish Clone (Fasih ID)';
+    }
+  });
+}
+
 $('btnNarrateAI').addEventListener('click', async () => {
   const profileId = $('narratorProfile').value;
   const text = $('narrationText').value.trim();
@@ -1173,7 +1269,8 @@ function addSceneCard(initialTitle = '', initialText = '', saved = null) {
       <div>
         <label>Mesin Suara</label>
         <select class="scene-engine-select">
-          <option value="ai" ${engine === 'ai' ? 'selected' : ''}>🤖 AI Voice Clone (Worker)</option>
+          <option value="fish" ${engine === 'fish' ? 'selected' : ''}>🐟 Fish Audio Clone (Fasih ID)</option>
+          <option value="ai" ${engine === 'ai' ? 'selected' : ''}>🤖 AI Voice Clone (Colab)</option>
           <option value="free-auto" ${engine === 'free-auto' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Otomatis)</option>
           <option value="id-ID-ArdiNeural" ${engine === 'id-ID-ArdiNeural' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Ardi - Pria)</option>
           <option value="id-ID-GadisNeural" ${engine === 'id-ID-GadisNeural' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Gadis - Wanita)</option>
@@ -1286,7 +1383,16 @@ async function generateSingleScene(card) {
       sceneTitle: title
     };
 
-    if (engine === 'ai') {
+    if (engine === 'fish') {
+      endpoint = '/api/fish/narrate';
+      payload = {
+        profileId,
+        text,
+        rate,
+        preview: false,
+        sceneTitle: title
+      };
+    } else if (engine === 'ai') {
       endpoint = '/api/ai/narrate';
       payload = {
         profileId,

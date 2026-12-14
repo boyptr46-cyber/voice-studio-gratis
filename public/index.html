@@ -158,11 +158,12 @@
             </div>
 
             <div class="action-row">
-              <button id="btnSpeakFreeServer" class="btn btn-primary">🔊 Preview Narasi MP3 (Cek Suara)</button>
-              <button id="btnSpeakBrowser" class="btn btn-outline">▶ Bacakan (Browser)</button>
+              <button id="btnNarrateFish" class="btn btn-primary">🐟 Preview Fish Clone (Fasih ID)</button>
+              <button id="btnSpeakFreeServer" class="btn btn-outline">🔊 Preview Narasi MP3 Gratis</button>
+              <button id="btnSpeakBrowser" class="btn btn-outline">▶ Browser</button>
               <button id="btnPauseSpeak" class="btn btn-outline" disabled>⏸ Jeda</button>
               <button id="btnStopSpeak" class="btn btn-secondary">■ Stop</button>
-              <button id="btnNarrateAI" class="btn btn-accent">🤖 Preview AI Voice Clone (Colab/PC)</button>
+              <button id="btnNarrateAI" class="btn btn-accent">🤖 Preview AI Clone (Colab)</button>
             </div>
 
             <div id="narrationProgressBox" class="progress-box hidden">
@@ -285,6 +286,25 @@
           <div id="exportsList" class="list-stack">
             <p class="empty-text">Belum ada hasil audio yang disimpan.</p>
           </div>
+        </div>
+
+        <div class="card info-card">
+          <div class="label-between" style="margin-bottom: 8px;">
+            <h3 style="margin: 0;">🐟 Fish Audio API (Fasih ID)</h3>
+            <span id="fishCardBadge" class="badge badge-danger">Fish ❌</span>
+          </div>
+          <p class="hint">Tanpa Google Colab! Tempel API Key Fish Audio Anda (tersimpan lokal di HP, tidak ikut ke GitHub).</p>
+          <div class="form-row">
+            <input id="fishApiKeyInput" type="password" placeholder="sk-fish-..." autocomplete="off" />
+          </div>
+          <div class="form-row">
+            <select id="fishModelSelect">
+              <option value="s3-pro-free">Model: s3-pro-free (Gratis Rp 0)</option>
+              <option value="s3-pro">Model: s3-pro (Berbayar / Saldo API)</option>
+              <option value="s2.1-pro">Model: s2.1-pro (Berbayar / Saldo API)</option>
+            </select>
+          </div>
+          <button id="btnSaveFish" class="btn btn-primary" style="width: 100%; justify-content: center;">🐟 Simpan &amp; Tes Fish Audio</button>
         </div>
 
         <div class="card info-card">

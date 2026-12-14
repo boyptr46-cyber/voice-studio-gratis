@@ -68,6 +68,8 @@ function writeJson(filePath, data) {
 
 const initialSettings = readJson(SETTINGS_DB, {});
 let aiWorkerUrl = (process.env.AI_WORKER_URL || initialSettings.aiWorkerUrl || '').replace(/\/$/, '');
+let fishApiKey = (process.env.FISH_API_KEY || initialSettings.fishApiKey || '').trim();
+let fishModel = (process.env.FISH_MODEL || initialSettings.fishModel || 's3-pro-free').trim();
 
 app.use(cors());
 app.use(express.json({ limit: '25mb' }));
@@ -122,8 +124,41 @@ app.get('/api/health', async (req, res) => {
     aiWorkerConfigured: Boolean(aiWorkerUrl),
     aiWorkerUrl,
     aiWorkerOnline: workerOnline,
-    aiWorkerInfo: workerInfo
+    aiWorkerInfo: workerInfo,
+    fishConfigured: Boolean(fishApiKey),
+    fishModel
   });
+});
+
+app.post('/api/config/fish', async (req, res) => {
+  const key = String(req.body?.apiKey ?? '').trim();
+  const model = String(req.body?.model || fishModel || 's3-pro-free').trim();
+
+  fishApiKey = key;
+  fishModel = model;
+  const saved = readJson(SETTINGS_DB, {});
+  saved.fishApiKey = fishApiKey;
+  saved.fishModel = fishModel;
+  writeJson(SETTINGS_DB, saved);
+
+  if (!fishApiKey) {
+    return res.json({ fishConfigured: false, fishModel, valid: false });
+  }
+
+  try {
+    const testRes = await fetch('https://api.fish.audio/model?self=true', {
+      headers: { Authorization: `Bearer ${fishApiKey}` }
+    });
+    const valid = testRes.ok;
+    res.json({
+      fishConfigured: true,
+      fishModel,
+      valid,
+      status: testRes.status
+    });
+  } catch (err) {
+    res.json({ fishConfigured: true, fishModel, valid: false, error: err.message });
+  }
 });
 
 app.post('/api/config/worker', async (req, res) => {
@@ -153,14 +188,19 @@ app.post('/api/config/worker', async (req, res) => {
 
 // Persistent User Settings CRUD (stays intact across updates)
 app.get('/api/settings', (req, res) => {
-  res.json(readJson(SETTINGS_DB, {}));
+  const s = readJson(SETTINGS_DB, {});
+  const { fishApiKey: _hidden, ...safeSettings } = s;
+  res.json({ ...safeSettings, fishConfigured: Boolean(fishApiKey), fishModel });
 });
 
 app.post('/api/settings', (req, res) => {
   const current = readJson(SETTINGS_DB, {});
-  const updated = { ...current, ...(req.body || {}) };
+  const body = { ...(req.body || {}) };
+  delete body.fishApiKey; // managed via /api/config/fish
+  const updated = { ...current, ...body };
   writeJson(SETTINGS_DB, updated);
-  res.json(updated);
+  const { fishApiKey: _hidden, ...safeSettings } = updated;
+  res.json(safeSettings);
 });
 
 // Voice Profiles CRUD
@@ -380,6 +420,137 @@ app.post('/api/tts/free', async (req, res) => {
     res.json(item);
   } catch (err) {
     res.status(500).json({ error: `Gagal membuat audio TTS: ${err.message}` });
+  }
+});
+
+// Helper: Upload local voice profile once to Fish Audio to get reusable reference_id
+async function ensureFishVoiceId(profile, profiles) {
+  if (!profile) return null;
+  if (profile.fishVoiceId) return profile.fishVoiceId;
+
+  const filePath = path.join(PROFILES_DIR, profile.filename);
+  if (!fs.existsSync(filePath)) {
+    throw new Error('File audio profil tidak ditemukan di server.');
+  }
+
+  const fileBuffer = fs.readFileSync(filePath);
+  const form = new FormData();
+  form.append('type', 'tts');
+  form.append('title', profile.name || 'Suara Saya');
+  form.append('train_mode', 'fast');
+  form.append('visibility', 'private');
+  form.append('voices', new Blob([fileBuffer]), profile.filename);
+  if (profile.referenceText) {
+    form.append('texts', profile.referenceText);
+  }
+
+  const createRes = await fetch('https://api.fish.audio/model', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${fishApiKey}` },
+    body: form
+  });
+
+  if (!createRes.ok) {
+    const errText = await createRes.text();
+    throw new Error(`Gagal mendaftarkan suara ke Fish Audio (${createRes.status}): ${errText}`);
+  }
+
+  const created = await createRes.json();
+  const voiceId = created._id || created.id;
+  if (!voiceId) {
+    throw new Error('Fish Audio tidak mengembalikan ID model suara.');
+  }
+
+  profile.fishVoiceId = voiceId;
+  writeJson(PROFILES_DB, profiles);
+  return voiceId;
+}
+
+// Fish Audio API (Fasih Bahasa Indonesia + Instant Voice Cloning, mendukung s3-pro-free Rp 0)
+app.post('/api/fish/narrate', async (req, res) => {
+  const { profileId, text, preview = true, sceneTitle = '', rate = 1.0 } = req.body || {};
+  if (!text || !text.trim()) {
+    return res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
+  }
+  if (!fishApiKey) {
+    return res.status(503).json({
+      error: 'Fish Audio API Key belum dimasukkan.',
+      hint: 'Tempel API Key Anda di kotak Fish Audio API (sidebar) lalu klik Simpan & Tes.'
+    });
+  }
+
+  const profiles = readJson(PROFILES_DB, []);
+  const profile = profiles.find((p) => p.id === profileId);
+
+  try {
+    const referenceId = profile ? await ensureFishVoiceId(profile, profiles) : null;
+    const chunks = splitTextForEdgeTts(text.trim(), 1200);
+    const mp3Buffers = [];
+    const safeSpeed = Math.max(0.5, Math.min(2.0, Number(rate) || 1.0));
+
+    for (const chunk of chunks) {
+      const bodyObj = {
+        text: chunk,
+        format: 'mp3',
+        mp3_bitrate: 128,
+        language: 'id',
+        prosody: { speed: safeSpeed, volume: 0 }
+      };
+      if (referenceId) bodyObj.reference_id = referenceId;
+
+      const fishRes = await fetch('https://api.fish.audio/v1/tts', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${fishApiKey}`,
+          'Content-Type': 'application/json',
+          model: fishModel || 's3-pro-free'
+        },
+        body: JSON.stringify(bodyObj)
+      });
+
+      if (!fishRes.ok) {
+        const errText = await fishRes.text();
+        return res.status(fishRes.status).json({
+          error: `Fish Audio Error (${fishRes.status}): ${errText}`
+        });
+      }
+
+      mp3Buffers.push(Buffer.from(await fishRes.arrayBuffer()));
+    }
+
+    const cleanSlug = String(sceneTitle || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+    const outName = `${cleanSlug || 'fish_clone'}_${Date.now()}.mp3`;
+    const targetDir = preview ? PREVIEWS_DIR : EXPORTS_DIR;
+    const outPath = path.join(targetDir, outName);
+    fs.writeFileSync(outPath, Buffer.concat(mp3Buffers));
+
+    const displayTitle = sceneTitle
+      ? `${sceneTitle.trim()} (Fish • ${profile ? profile.name : 'Default'})`
+      : `Fish Clone (${profile ? profile.name : 'Default'})`;
+
+    const item = {
+      id: `exp_${Date.now()}`,
+      preview: Boolean(preview),
+      title: displayTitle,
+      type: 'fish-narration',
+      profileName: profile ? profile.name : 'Fish Audio',
+      filename: outName,
+      audioUrl: `/uploads/${preview ? 'previews' : 'exports'}/${outName}`,
+      createdAt: new Date().toISOString()
+    };
+
+    if (!preview) {
+      const exportsList = readJson(EXPORTS_DB, []);
+      exportsList.unshift(item);
+      writeJson(EXPORTS_DB, exportsList);
+    }
+
+    res.json(item);
+  } catch (err) {
+    res.status(502).json({ error: `Gagal memproses Fish Audio: ${err.message}` });
   }
 });
 
