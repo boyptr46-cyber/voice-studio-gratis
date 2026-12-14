@@ -1440,9 +1440,35 @@ async function loadSavedSettings() {
   }
 }
 
+async function checkAutoConnectWorkerFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const workerParam = (params.get('worker') || '').trim();
+  if (!workerParam) return;
+
+  try {
+    $('workerUrlInput').value = workerParam;
+    showToast('Menghubungkan AI Worker secara otomatis...');
+    const res = await fetch('/api/config/worker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: workerParam })
+    });
+    const data = await res.json();
+    if (res.ok && data.aiWorkerOnline) {
+      showToast('✅ AI Worker otomatis terhubung!');
+    } else {
+      showToast('URL Worker diterima, menunggu tunnel aktif...');
+    }
+  } catch {
+    showToast('Gagal auto-connect worker.');
+  } finally {
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+}
+
 // Init
 drawIdleWaveform();
-checkHealth();
+checkAutoConnectWorkerFromUrl().then(() => checkHealth());
 loadSavedSettings().then(() => {
   loadProfiles();
   loadExports();
