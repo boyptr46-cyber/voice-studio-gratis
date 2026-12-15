@@ -257,6 +257,24 @@
               </div>
             </div>
 
+            <!-- Google Drive Sync Bar (Tab 3) -->
+            <div class="recorder-box" style="margin: 12px 0; padding: 12px;">
+              <div class="label-between" style="flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                <strong style="font-size: 0.9rem;">☁️ Sinkron Google Drive (Ambil Naskah &amp; Auto-Upload)</strong>
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 0.82rem; margin: 0; cursor: pointer;">
+                  <input id="scenesAutoUploadDrive" type="checkbox" checked />
+                  Auto-upload hasil ke folder Drive
+                </label>
+              </div>
+              <div class="action-row" style="margin: 0;">
+                <select id="scenesDriveEpisode" style="flex: 1; min-width: 180px;">
+                  <option value="">-- Pilih Episode Google Drive --</option>
+                </select>
+                <button id="btnRefreshDriveEpisodes" class="btn btn-outline btn-sm" type="button">🔄 Refresh</button>
+                <button id="btnLoadDriveScenes" class="btn btn-accent btn-sm" type="button">📥 Ambil Naskah Percakapan</button>
+              </div>
+            </div>
+
             <div class="action-row" style="margin: 14px 0;">
               <button id="btnAddScene" class="btn btn-outline" type="button">➕ Tambah Adegan</button>
               <button id="btnGenerateAllScenes" class="btn btn-primary" type="button">⚡ Buat Semua Adegan (Terpisah)</button>
@@ -276,75 +294,66 @@
           </div>
         </div>
 
-        <!-- TAB 4: SPEECH-TO-SPEECH / VOICE CHANGER -->
+        <!-- TAB 4: SPEECH-TO-SPEECH / VOICE CHANGER (MULTI-ADEGAN) -->
         <div id="tab-sts" class="tab-panel">
           <div class="card">
-            <h2>🎭 Speech-to-Speech / Voice Changer</h2>
-            <p class="hint">Rekam suara bicara Anda atau unggah file audio, lalu ubah menjadi suara lain (efek lokal gratis instan, Fish Audio Fasih ID, atau AI Conversion Seed-VC).</p>
+            <h2>🎭 Speech-to-Speech / Voice Changer (Multi-Adegan)</h2>
+            <p class="hint">Ubah banyak audio/video sekaligus (misal 01.mp4, 03.mp4, 07.mp4) menjadi suara clone Anda secara terpisah per adegan — bisa upload banyak file sekaligus atau ambil langsung dari Google Drive!</p>
 
-            <div class="recorder-box">
-              <div class="recorder-controls">
-                <button id="btnStsRecord" class="btn btn-danger" type="button">● Rekam Audio Sumber</button>
-                <button id="btnStsStop" class="btn btn-secondary" type="button" disabled>■ Stop</button>
-                <label class="btn btn-outline file-label">
-                  📁 Upload Audio
-                  <input id="stsUploadFile" type="file" accept="audio/*" hidden />
+            <!-- Google Drive Sync Bar (Tab 4 STS) -->
+            <div class="recorder-box" style="margin: 12px 0; padding: 12px;">
+              <div class="label-between" style="flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                <strong style="font-size: 0.9rem;">☁️ Sinkron Google Drive (Ambil Audio/Video &amp; Auto-Upload)</strong>
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 0.82rem; margin: 0; cursor: pointer;">
+                  <input id="stsAutoUploadDrive" type="checkbox" checked />
+                  Auto-upload hasil ke folder Drive
                 </label>
-                <span id="stsTimer" class="timer">00:00</span>
               </div>
-              <div id="stsSourceBox" class="hidden" style="margin-top: 12px;">
-                <label>Audio Sumber (Asli):</label>
-                <audio id="stsSourceAudio" controls></audio>
+              <div class="action-row" style="margin: 0;">
+                <select id="stsDriveEpisode" style="flex: 1; min-width: 180px;">
+                  <option value="">-- Pilih Episode Google Drive --</option>
+                </select>
+                <button id="btnRefreshStsDrive" class="btn btn-outline btn-sm" type="button">🔄 Refresh</button>
+                <button id="btnLoadStsDriveMedia" class="btn btn-accent btn-sm" type="button">📥 Ambil Video/Audio dari Drive</button>
               </div>
             </div>
 
-            <div class="form-row two-col">
+            <!-- Pengaturan Default Multi-Adegan STS -->
+            <div class="form-row two-col" style="margin-bottom: 10px;">
               <div>
-                <label for="stsMode">Mode Pengubah Suara</label>
-                <select id="stsMode">
-                  <option value="local">🎛️ Efek Lokal Gratis (Instan di HP)</option>
+                <label for="stsDefaultMode">Mode Default Adegan Baru</label>
+                <select id="stsDefaultMode">
                   <option value="fish">🐟 Fish Audio Speech-to-Speech (Fasih ID)</option>
                   <option value="ai">🤖 AI Voice Conversion (Colab Seed-VC)</option>
+                  <option value="local">🎛️ Efek Lokal Gratis (Instan di HP)</option>
                 </select>
               </div>
-              <div id="stsPresetWrap">
-                <label for="stsPreset">Preset Efek Suara</label>
-                <select id="stsPreset">
-                  <option value="deep">🎙️ Pria Berat / Narator Film</option>
-                  <option value="high">👩 Suara Tinggi / Cerah</option>
-                  <option value="radio">📻 Radio / Podcast Hangat</option>
-                  <option value="horror">👻 Misteri / Horor (Echo Dalam)</option>
-                  <option value="robot">🤖 Robot / Sci-Fi</option>
-                  <option value="chipmunk">🐿️ Chipmunk / Kartun</option>
-                  <option value="custom">🎛️ Custom (Atur Slider Sendiri)</option>
-                </select>
-              </div>
-              <div id="stsTargetWrap" class="hidden">
-                <label for="stsTargetProfile">Profil Suara Target (Clone)</label>
-                <select id="stsTargetProfile"></select>
+              <div>
+                <label for="stsDefaultProfile">Profil Suara Target Default</label>
+                <select id="stsDefaultProfile"></select>
               </div>
             </div>
 
-            <div class="sliders-row">
-              <div class="slider-item">
-                <label>Pitch / Nada: <span id="stsPitchVal">0.85</span></label>
-                <input id="stsPitch" type="range" min="0.55" max="1.65" step="0.05" value="0.85" />
+            <div class="action-row" style="margin: 14px 0;">
+              <label class="btn btn-outline file-label">
+                📁 Upload Banyak File (Audio/Video)
+                <input id="stsBulkUpload" type="file" accept="audio/*,video/*" multiple hidden />
+              </label>
+              <button id="btnAddStsScene" class="btn btn-outline" type="button">➕ Tambah Adegan STS</button>
+              <button id="btnRunAllStsScenes" class="btn btn-primary" type="button">⚡ Proses Semua Adegan (Terpisah)</button>
+            </div>
+
+            <div id="stsBatchProgress" class="progress-box hidden">
+              <div class="label-between">
+                <span id="stsBatchText">Memproses Voice Changer...</span>
+                <span id="stsBatchPct">0%</span>
               </div>
-              <div class="slider-item">
-                <label>Bass (Low EQ): <span id="stsBassVal">+6 dB</span></label>
-                <input id="stsBass" type="range" min="-12" max="15" step="1" value="6" />
-              </div>
-              <div class="slider-item">
-                <label>Echo / Reverb: <span id="stsEchoVal">15%</span></label>
-                <input id="stsEcho" type="range" min="0" max="0.8" step="0.05" value="0.15" />
+              <div class="progress-track">
+                <div id="stsBatchBar" class="progress-fill" style="width: 0%"></div>
               </div>
             </div>
 
-            <div class="action-row">
-              <button id="btnRunSts" class="btn btn-primary" type="button">🎭 Preview Hasil Voice Changer</button>
-            </div>
-
-            <div id="stsResultBox" class="result-box hidden"></div>
+            <div id="stsScenesContainer" class="scenes-stack"></div>
           </div>
         </div>
       </section>
@@ -382,6 +391,27 @@
 
         <div class="card info-card">
           <div class="label-between" style="margin-bottom: 8px;">
+            <h3 style="margin: 0;">☁️ Google Drive Sync</h3>
+            <span id="driveCardBadge" class="badge badge-danger">Drive ❌</span>
+          </div>
+          <p class="hint">Hubungkan ke folder Video Google Drive agar naskah &amp; audio hasil clone otomatis sinkron!</p>
+          <div class="form-row">
+            <input id="driveBridgeInput" type="text" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+          </div>
+          <button id="btnSaveDrive" class="btn btn-primary" style="width: 100%; justify-content: center;">☁️ Simpan &amp; Tes Drive Sync</button>
+          <details style="margin-top: 8px; font-size: 0.78rem;">
+            <summary style="cursor: pointer; opacity: 0.85;">Cara dapat URL Web App (1 menit)</summary>
+            <ol style="margin: 6px 0 0 16px; padding: 0; line-height: 1.45;">
+              <li>Buka <strong>script.google.com</strong> → Project baru.</li>
+              <li>Paste isi file <code>google_apps_script/DriveSyncBridge.gs</code>.</li>
+              <li>Klik <strong>Deploy → New deployment → Web app</strong> (Access: <em>Anyone</em>).</li>
+              <li>Salin URL berakhiran <code>/exec</code> lalu tempel di atas.</li>
+            </ol>
+          </details>
+        </div>
+
+        <div class="card info-card">
+          <div class="label-between" style="margin-bottom: 8px;">
             <h3 style="margin: 0;">🤖 AI Worker (Colab / PC)</h3>
             <span id="workerCardBadge" class="badge badge-danger">Worker ❌</span>
           </div>
@@ -404,8 +434,9 @@
           <ul style="margin-top: 10px;">
             <li><strong>Tab 1 (Rekam):</strong> Rekam 15–30 detik suara Anda lalu simpan sebagai profil.</li>
             <li><strong>Tab 2 (Narasi):</strong> Untuk 1 naskah panjang, lengkap dengan Preview sebelum Fixkan &amp; Download.</li>
-            <li><strong>Tab 3 (Multi-Adegan):</strong> Buat Adegan 1, 2, 3, 4 sekaligus — tiap adegan jadi file audio terpisah.</li>
-            <li><strong>Tab 4 (Musik):</strong> Padukan vokal Anda dengan beat bawaan atau musik upload lalu simpan WAV.</li>
+            <li><strong>Tab 3 (Multi-Adegan):</strong> Buat Adegan 1, 2, 3, 4 sekaligus — bisa ambil naskah &amp; auto-upload ke Google Drive.</li>
+            <li><strong>Tab 4 (Voice Changer Multi-Adegan):</strong> Ubah banyak file audio/video (01, 03, 07) sekaligus menjadi suara clone Anda.</li>
+            <li><strong>Tab 5 (Musik):</strong> Padukan vokal Anda dengan beat bawaan atau musik upload lalu simpan WAV.</li>
           </ul>
         </details>
       </aside>

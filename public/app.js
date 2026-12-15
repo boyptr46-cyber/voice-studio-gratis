@@ -163,14 +163,15 @@ function renderProfiles() {
   const list = $('profilesList');
   const navSelect = $('narratorProfile');
   const musSelect = $('musicProfile');
-  const stsSelect = $('stsTargetProfile');
+  const stsDefault = $('stsDefaultProfile');
 
   if (!state.profiles.length) {
     list.innerHTML = '<p class="empty-text">Belum ada profil suara. Silakan rekam atau unggah sampel di atas.</p>';
     navSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
     musSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
-    if (stsSelect) stsSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
+    if (stsDefault) stsDefault.innerHTML = '<option value="">-- Belum ada profil --</option>';
     if (typeof refreshSceneVoiceOptions === 'function') refreshSceneVoiceOptions();
+    if (typeof refreshStsProfileOptions === 'function') refreshStsProfileOptions();
     return;
   }
 
@@ -193,9 +194,10 @@ function renderProfiles() {
     .join('');
   navSelect.innerHTML = optionsHtml;
   musSelect.innerHTML = optionsHtml;
-  if (stsSelect) stsSelect.innerHTML = optionsHtml;
+  if (stsDefault) stsDefault.innerHTML = optionsHtml;
   syncPitchFromSelectedProfile();
   if (typeof refreshSceneVoiceOptions === 'function') refreshSceneVoiceOptions();
+  if (typeof refreshStsProfileOptions === 'function') refreshStsProfileOptions();
 }
 
 function renderExports() {
@@ -1427,15 +1429,53 @@ async function generateSingleScene(card) {
       return false;
     }
 
-    statusEl.textContent = '✅ Selesai!';
+    let driveNote = '';
+    const driveFolderId = $('scenesDriveEpisode')?.value || '';
+    const autoUpload = Boolean($('scenesAutoUploadDrive')?.checked);
+    const targetName = (card.dataset.driveFilename || title).replace(/[^a-zA-Z0-9._-]+/g, '_');
+
+    if (autoUpload && driveFolderId && typeof uploadExportToDrive === 'function') {
+      statusEl.textContent = '☁️ Mengupload ke Google Drive...';
+      try {
+        const up = await uploadExportToDrive(driveFolderId, data.filename, targetName);
+        driveNote = ` • ☁️ Drive: ${escapeHtml(up.name)}`;
+        statusEl.textContent = `✅ Selesai & terupload ke Drive (${up.name})!`;
+      } catch (upErr) {
+        statusEl.textContent = `✅ Audio jadi, tapi gagal upload Drive: ${upErr.message}`;
+      }
+    } else {
+      statusEl.textContent = '✅ Selesai!';
+    }
+
     outEl.classList.remove('hidden');
     outEl.innerHTML = `
-      <div class="label-between">
-        <strong>✅ ${escapeHtml(data.title)}</strong>
-        <a class="btn-link" href="${data.audioUrl}" download="${data.filename}">⬇ Download</a>
+      <div class="label-between" style="flex-wrap:wrap; gap:6px;">
+        <strong>✅ ${escapeHtml(data.title)}${driveNote}</strong>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" class="btn btn-outline btn-sm scene-upload-drive-btn">☁️ Upload Drive</button>
+          <a class="btn-link" href="${data.audioUrl}" download="${data.filename}">⬇ Download</a>
+        </div>
       </div>
       <audio controls src="${data.audioUrl}"></audio>
     `;
+    const upBtn = outEl.querySelector('.scene-upload-drive-btn');
+    if (upBtn) {
+      upBtn.addEventListener('click', async () => {
+        const fid = $('scenesDriveEpisode')?.value || '';
+        if (!fid) return showToast('Pilih folder Episode Google Drive dulu di atas.');
+        upBtn.disabled = true;
+        upBtn.textContent = '⏳ Upload...';
+        try {
+          const up = await uploadExportToDrive(fid, data.filename, targetName);
+          upBtn.textContent = `✅ ${up.name}`;
+          showToast(`Berhasil upload ${up.name} ke Google Drive!`);
+        } catch (err) {
+          upBtn.disabled = false;
+          upBtn.textContent = '☁️ Upload Drive';
+          showToast(`Gagal upload Drive: ${err.message}`);
+        }
+      });
+    }
     await loadExports();
     return true;
   } catch (err) {
@@ -1575,14 +1615,194 @@ async function checkAutoConnectWorkerFromUrl() {
   }
 }
 
-// TAB 4: SPEECH-TO-SPEECH / VOICE CHANGER
-const stsState = {
-  sourceBlob: null,
-  sourceName: 'rekaman_sumber.wav',
-  recorder: null,
-  chunks: [],
-  timerId: null,
-  startMs: 0
+// ============================================================
+// GOOGLE DRIVE SYNC (TAB 3 MULTI-ADEGAN & TAB 4 MULTI-ADEGAN STS)
+// ============================================================
+const driveState = {
+  configured: false,
+  episodes: []
+};
+
+function updateDriveBadge(ok, label) {
+  const badge = $('driveCardBadge');
+  if (!badge) return;
+  if (ok) {
+    badge.textContent = label || 'Drive ✅';
+    badge.className = 'badge badge-success';
+  } else {
+    badge.textContent = label || 'Drive ❌';
+    badge.className = 'badge badge-danger';
+  }
+}
+
+async function uploadExportToDrive(folderId, exportFilename, targetFilename) {
+  const res = await fetch('/api/drive/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folderId, exportFilename, targetFilename })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Gagal upload ke Google Drive');
+  return data;
+}
+
+async function loadDriveEpisodes(showNotice = false) {
+  const selScenes = $('scenesDriveEpisode');
+  const selSts = $('stsDriveEpisode');
+  if (!selScenes && !selSts) return;
+
+  try {
+    const res = await fetch('/api/drive/episodes');
+    const data = await res.json();
+    if (!res.ok) {
+      if (showNotice) showToast(data.error || 'Gagal memuat folder Episode dari Drive.');
+      return;
+    }
+    driveState.episodes = data.episodes || [];
+    const prevVal = selScenes?.value || selSts?.value || '';
+    const opts = [
+      '<option value="">-- Pilih Episode Google Drive --</option>',
+      ...driveState.episodes.map((ep) => `<option value="${escapeHtml(ep.id)}">${escapeHtml(ep.name)}</option>`)
+    ].join('');
+
+    if (selScenes) {
+      selScenes.innerHTML = opts;
+      if (prevVal) selScenes.value = prevVal;
+      else if (driveState.episodes.length) selScenes.value = driveState.episodes[0].id;
+    }
+    if (selSts) {
+      selSts.innerHTML = opts;
+      if (prevVal) selSts.value = prevVal;
+      else if (driveState.episodes.length) selSts.value = driveState.episodes[0].id;
+    }
+    if (showNotice) showToast(`✅ Ditemukan ${driveState.episodes.length} folder Episode di Drive!`);
+  } catch (err) {
+    if (showNotice) showToast(`Gagal akses Drive: ${err.message}`);
+  }
+}
+
+async function initDriveSync() {
+  try {
+    const res = await fetch('/api/health');
+    const data = await res.json();
+    driveState.configured = Boolean(data.driveConfigured);
+    if ($('driveBridgeInput') && data.driveBridgeUrl) {
+      $('driveBridgeInput').value = data.driveBridgeUrl;
+    }
+    updateDriveBadge(driveState.configured, driveState.configured ? 'Drive ✅' : 'Drive ❌');
+    if (driveState.configured) {
+      await loadDriveEpisodes(false);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+if ($('btnSaveDrive')) {
+  $('btnSaveDrive').addEventListener('click', async () => {
+    const btn = $('btnSaveDrive');
+    const url = ($('driveBridgeInput').value || '').trim();
+    btn.disabled = true;
+    btn.textContent = '⏳ Menyimpan & Tes...';
+    try {
+      const res = await fetch('/api/config/drive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'URL Drive tidak valid.');
+        updateDriveBadge(false, 'Drive ❌');
+      } else if (data.valid) {
+        driveState.configured = true;
+        updateDriveBadge(true, `Drive ✅ (${data.rootName || 'OK'})`);
+        showToast(`✅ Google Drive terhubung ke folder "${data.rootName || 'Video'}"!`);
+        await loadDriveEpisodes(false);
+      } else if (!url) {
+        driveState.configured = false;
+        updateDriveBadge(false, 'Drive ❌');
+        showToast('Koneksi Google Drive dihapus.');
+      } else {
+        updateDriveBadge(false, 'Drive ⚠️');
+        showToast(`Gagal tes Drive: ${data.error || 'Pastikan Web App Access = Anyone'}`);
+      }
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '☁️ Simpan & Tes Drive Sync';
+    }
+  });
+}
+
+if ($('scenesDriveEpisode') && $('stsDriveEpisode')) {
+  $('scenesDriveEpisode').addEventListener('change', (e) => {
+    $('stsDriveEpisode').value = e.target.value;
+  });
+  $('stsDriveEpisode').addEventListener('change', (e) => {
+    $('scenesDriveEpisode').value = e.target.value;
+  });
+}
+
+if ($('btnRefreshDriveEpisodes')) {
+  $('btnRefreshDriveEpisodes').addEventListener('click', () => loadDriveEpisodes(true));
+}
+if ($('btnRefreshStsDrive')) {
+  $('btnRefreshStsDrive').addEventListener('click', () => loadDriveEpisodes(true));
+}
+
+if ($('btnLoadDriveScenes')) {
+  $('btnLoadDriveScenes').addEventListener('click', async () => {
+    const folderId = $('scenesDriveEpisode').value;
+    if (!folderId) return showToast('Pilih folder Episode Google Drive terlebih dahulu.');
+    const btn = $('btnLoadDriveScenes');
+    btn.disabled = true;
+    btn.textContent = '⏳ Mengambil...';
+    try {
+      const res = await fetch(`/api/drive/scenes?folderId=${encodeURIComponent(folderId)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal mengambil naskah dari Drive.');
+      const list = Array.isArray(data.scenes) ? data.scenes : [];
+      if (!list.length) throw new Error('File scenes.json tidak berisi daftar percakapan.');
+
+      const defaultProfileId = state.profiles[0]?.id || '';
+      const defaultEngine = state.fishConfigured ? 'fish' : 'free-auto';
+
+      $('scenesContainer').innerHTML = '';
+      scenesState.counter = 0;
+      list.forEach((sc, idx) => {
+        const title = sc.filename || sc.id || `Adegan ${idx + 1}`;
+        addSceneCard(title, sc.text || '', {
+          title,
+          text: sc.text || '',
+          profileId: defaultProfileId,
+          engine: defaultEngine,
+          pitch: 1.0,
+          rate: 1.0
+        });
+        const lastCard = $('scenesContainer').lastElementChild;
+        if (lastCard && sc.filename) {
+          lastCard.dataset.driveFilename = sc.filename;
+        }
+      });
+      scheduleSaveSettings();
+      showToast(`✅ ${list.length} naskah percakapan dari "${data.folderName || 'Drive'}" berhasil dimuat!`);
+    } catch (err) {
+      showToast(`❌ ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '📥 Ambil Naskah Percakapan';
+    }
+  });
+}
+
+// ============================================================
+// TAB 4: SPEECH-TO-SPEECH / VOICE CHANGER (MULTI-ADEGAN)
+// ============================================================
+const stsMultiState = {
+  counter: 0,
+  cardData: new WeakMap()
 };
 
 const STS_PRESETS = {
@@ -1594,288 +1814,518 @@ const STS_PRESETS = {
   chipmunk: { pitch: 1.5, bass: -8, echo: 0.05 }
 };
 
-function updateStsSliderLabels() {
-  $('stsPitchVal').textContent = Number($('stsPitch').value).toFixed(2);
-  const b = Number($('stsBass').value);
-  $('stsBassVal').textContent = `${b >= 0 ? '+' : ''}${b} dB`;
-  $('stsEchoVal').textContent = `${Math.round(Number($('stsEcho').value) * 100)}%`;
+function getStsProfileOptionsHtml(selectedId = '') {
+  if (!state.profiles.length) return '<option value="">-- Belum ada profil --</option>';
+  return state.profiles
+    .map(
+      (p) =>
+        `<option value="${p.id}" ${p.id === selectedId ? 'selected' : ''}>${escapeHtml(p.name)} (${p.voiceType})</option>`
+    )
+    .join('');
 }
 
-if ($('stsMode')) {
-  $('stsMode').addEventListener('change', (e) => {
-    const isLocal = e.target.value === 'local';
-    $('stsPresetWrap').classList.toggle('hidden', !isLocal);
-    $('stsTargetWrap').classList.toggle('hidden', isLocal);
+function refreshStsProfileOptions() {
+  document.querySelectorAll('#stsScenesContainer .sts-profile-select').forEach((sel) => {
+    const prev = sel.value || sel.dataset.savedProfile || $('stsDefaultProfile')?.value || '';
+    sel.innerHTML = getStsProfileOptionsHtml(prev);
+  });
+}
+
+function guessStsOutputName(sourceFilename, fallbackIdx) {
+  const base = String(sourceFilename || '').replace(/\.[^.]+$/, '').trim();
+  if (/^\d{1,2}$/.test(base)) return `v${base.padStart(2, '0')}`;
+  if (/^v\d+/i.test(base)) return base;
+  return base || `v${String(fallbackIdx).padStart(2, '0')}`;
+}
+
+function addStsSceneCard(opts = {}) {
+  const container = $('stsScenesContainer');
+  if (!container) return null;
+  stsMultiState.counter += 1;
+  const idx = stsMultiState.counter;
+
+  const defaultMode = opts.mode || $('stsDefaultMode')?.value || (state.fishConfigured ? 'fish' : 'local');
+  const defaultProfile = opts.profileId || $('stsDefaultProfile')?.value || state.profiles[0]?.id || '';
+  const title = opts.title || (opts.sourceName ? guessStsOutputName(opts.sourceName, idx) : `v0${idx}`);
+  const isLocal = defaultMode === 'local';
+
+  const card = document.createElement('div');
+  card.className = 'scene-card';
+  card.dataset.stsId = `sts_${idx}`;
+  if (opts.driveFilename) card.dataset.driveFilename = opts.driveFilename;
+
+  card.innerHTML = `
+    <div class="scene-card-head">
+      <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:0;">
+        <span class="badge badge-primary">#${idx}</span>
+        <input type="text" class="sts-title-input" value="${escapeHtml(title)}" placeholder="Nama file output (misal v01)" />
+      </div>
+      <button type="button" class="btn-link sts-remove-btn">Hapus</button>
+    </div>
+
+    <div class="recorder-box" style="margin: 8px 0; padding: 10px;">
+      <div class="recorder-controls">
+        <button type="button" class="btn btn-danger btn-sm sts-rec-btn">● Rekam</button>
+        <button type="button" class="btn btn-secondary btn-sm sts-stop-btn" disabled>■ Stop</button>
+        <label class="btn btn-outline btn-sm file-label">
+          📁 Upload Audio/Video
+          <input type="file" class="sts-file-input" accept="audio/*,video/*" hidden />
+        </label>
+        <span class="timer sts-timer" style="font-size:0.85rem;">00:00</span>
+      </div>
+      <div class="sts-source-box hidden" style="margin-top: 8px;">
+        <div class="list-item-meta sts-source-label" style="margin-bottom:4px;">Audio Sumber:</div>
+        <audio class="sts-source-audio" controls></audio>
+      </div>
+    </div>
+
+    <div class="form-row two-col" style="margin-bottom:8px;">
+      <div>
+        <label>Mode Pengubah Suara</label>
+        <select class="sts-mode-select">
+          <option value="fish" ${defaultMode === 'fish' ? 'selected' : ''}>🐟 Fish Audio STS (Fasih ID)</option>
+          <option value="ai" ${defaultMode === 'ai' ? 'selected' : ''}>🤖 AI Voice Conversion (Colab Seed-VC)</option>
+          <option value="local" ${defaultMode === 'local' ? 'selected' : ''}>🎛️ Efek Lokal Gratis (Instan)</option>
+        </select>
+      </div>
+      <div class="sts-target-wrap ${isLocal ? 'hidden' : ''}">
+        <label>Profil Suara Target (Clone)</label>
+        <select class="sts-profile-select" data-saved-profile="${escapeHtml(defaultProfile)}">${getStsProfileOptionsHtml(defaultProfile)}</select>
+      </div>
+      <div class="sts-preset-wrap ${isLocal ? '' : 'hidden'}">
+        <label>Preset Efek Lokal</label>
+        <select class="sts-preset-select">
+          <option value="deep">🎙️ Pria Berat / Narator</option>
+          <option value="high">👩 Suara Tinggi / Cerah</option>
+          <option value="radio">📻 Radio / Podcast</option>
+          <option value="horror">👻 Misteri / Horor</option>
+          <option value="robot">🤖 Robot / Sci-Fi</option>
+          <option value="chipmunk">🐿️ Chipmunk</option>
+          <option value="custom">🎛️ Custom</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="sliders-row sts-sliders-row ${isLocal ? '' : 'hidden'}" style="margin-bottom:8px;">
+      <div class="slider-item">
+        <label>Pitch: <span class="sts-pitch-val">0.85</span></label>
+        <input class="sts-pitch-input" type="range" min="0.55" max="1.65" step="0.05" value="0.85" />
+      </div>
+      <div class="slider-item">
+        <label>Bass: <span class="sts-bass-val">+6 dB</span></label>
+        <input class="sts-bass-input" type="range" min="-12" max="15" step="1" value="6" />
+      </div>
+      <div class="slider-item">
+        <label>Echo: <span class="sts-echo-val">15%</span></label>
+        <input class="sts-echo-input" type="range" min="0" max="0.8" step="0.05" value="0.15" />
+      </div>
+    </div>
+
+    <div class="action-row">
+      <button type="button" class="btn btn-primary btn-sm sts-gen-btn">▶ Proses Adegan Ini</button>
+      <span class="list-item-meta sts-status-text"></span>
+    </div>
+    <div class="sts-output hidden" style="margin-top:8px;"></div>
+  `;
+
+  const cardState = {
+    sourceBlob: opts.sourceBlob || null,
+    sourceName: opts.sourceName || 'rekaman_sts.wav',
+    recorder: null,
+    chunks: [],
+    timerId: null,
+    startMs: 0
+  };
+  stsMultiState.cardData.set(card, cardState);
+
+  const setSourceMedia = (blob, name) => {
+    cardState.sourceBlob = blob;
+    cardState.sourceName = name || 'audio_sumber.wav';
+    const audioEl = card.querySelector('.sts-source-audio');
+    audioEl.src = URL.createObjectURL(blob);
+    card.querySelector('.sts-source-label').textContent = `Sumber: ${cardState.sourceName}`;
+    card.querySelector('.sts-source-box').classList.remove('hidden');
+  };
+
+  if (opts.sourceBlob) {
+    setSourceMedia(opts.sourceBlob, opts.sourceName);
+  }
+
+  card.querySelector('.sts-mode-select').addEventListener('change', (e) => {
+    const local = e.target.value === 'local';
+    card.querySelector('.sts-preset-wrap').classList.toggle('hidden', !local);
+    card.querySelector('.sts-sliders-row').classList.toggle('hidden', !local);
+    card.querySelector('.sts-target-wrap').classList.toggle('hidden', local);
   });
 
-  $('stsPreset').addEventListener('change', (e) => {
+  const updateCardSliders = () => {
+    card.querySelector('.sts-pitch-val').textContent = Number(card.querySelector('.sts-pitch-input').value).toFixed(2);
+    const b = Number(card.querySelector('.sts-bass-input').value);
+    card.querySelector('.sts-bass-val').textContent = `${b >= 0 ? '+' : ''}${b} dB`;
+    card.querySelector('.sts-echo-val').textContent = `${Math.round(Number(card.querySelector('.sts-echo-input').value) * 100)}%`;
+  };
+  card.querySelector('.sts-preset-select').addEventListener('change', (e) => {
     const p = STS_PRESETS[e.target.value];
     if (!p) return;
-    $('stsPitch').value = p.pitch;
-    $('stsBass').value = p.bass;
-    $('stsEcho').value = p.echo;
-    updateStsSliderLabels();
+    card.querySelector('.sts-pitch-input').value = p.pitch;
+    card.querySelector('.sts-bass-input').value = p.bass;
+    card.querySelector('.sts-echo-input').value = p.echo;
+    updateCardSliders();
   });
-
-  ['stsPitch', 'stsBass', 'stsEcho'].forEach((id) => {
-    $(id).addEventListener('input', () => {
-      updateStsSliderLabels();
-      $('stsPreset').value = 'custom';
+  ['.sts-pitch-input', '.sts-bass-input', '.sts-echo-input'].forEach((cls) => {
+    card.querySelector(cls).addEventListener('input', () => {
+      updateCardSliders();
+      card.querySelector('.sts-preset-select').value = 'custom';
     });
   });
 
-  $('btnStsRecord').addEventListener('click', async () => {
+  card.querySelector('.sts-remove-btn').addEventListener('click', () => {
+    clearInterval(cardState.timerId);
+    card.remove();
+  });
+
+  card.querySelector('.sts-rec-btn').addEventListener('click', async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stsState.chunks = [];
+      cardState.chunks = [];
       const rec = new MediaRecorder(stream);
-      stsState.recorder = rec;
-      rec.ondataavailable = (e) => {
-        if (e.data.size > 0) stsState.chunks.push(e.data);
+      cardState.recorder = rec;
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) cardState.chunks.push(ev.data);
       };
       rec.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(stsState.chunks, { type: rec.mimeType || 'audio/webm' });
-        stsState.sourceBlob = blob;
-        stsState.sourceName = 'rekaman_sts.webm';
-        $('stsSourceAudio').src = URL.createObjectURL(blob);
-        $('stsSourceBox').classList.remove('hidden');
-        showToast('Audio sumber siap diubah!');
+        const blob = new Blob(cardState.chunks, { type: rec.mimeType || 'audio/webm' });
+        setSourceMedia(blob, `rekaman_${idx}.webm`);
+        showToast(`Rekaman Adegan #${idx} siap diproses!`);
       };
       rec.start();
-      stsState.startMs = Date.now();
-      $('stsTimer').textContent = '00:00';
-      stsState.timerId = setInterval(() => {
-        const sec = Math.floor((Date.now() - stsState.startMs) / 1000);
-        $('stsTimer').textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      cardState.startMs = Date.now();
+      card.querySelector('.sts-timer').textContent = '00:00';
+      cardState.timerId = setInterval(() => {
+        const sec = Math.floor((Date.now() - cardState.startMs) / 1000);
+        card.querySelector('.sts-timer').textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
       }, 250);
-      $('btnStsRecord').disabled = true;
-      $('btnStsStop').disabled = false;
+      card.querySelector('.sts-rec-btn').disabled = true;
+      card.querySelector('.sts-stop-btn').disabled = false;
     } catch (err) {
-      showToast(`Mikrofon tidak tersedia: ${err.message}`);
+      showToast(`Gagal akses mikrofon: ${err.message}`);
     }
   });
 
-  $('btnStsStop').addEventListener('click', () => {
-    clearInterval(stsState.timerId);
-    if (stsState.recorder && stsState.recorder.state !== 'inactive') {
-      stsState.recorder.stop();
+  card.querySelector('.sts-stop-btn').addEventListener('click', () => {
+    clearInterval(cardState.timerId);
+    if (cardState.recorder && cardState.recorder.state !== 'inactive') {
+      cardState.recorder.stop();
     }
-    $('btnStsRecord').disabled = false;
-    $('btnStsStop').disabled = true;
+    card.querySelector('.sts-rec-btn').disabled = false;
+    card.querySelector('.sts-stop-btn').disabled = true;
   });
 
-  $('stsUploadFile').addEventListener('change', (e) => {
-    const file = e.target.files[0];
+  card.querySelector('.sts-file-input').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
     if (!file) return;
-    stsState.sourceBlob = file;
-    stsState.sourceName = file.name;
-    $('stsSourceAudio').src = URL.createObjectURL(file);
-    $('stsSourceBox').classList.remove('hidden');
-    showToast('File audio sumber dimuat!');
+    setSourceMedia(file, file.name);
+    const titleInput = card.querySelector('.sts-title-input');
+    if (!titleInput.value.trim() || /^v0\d$/.test(titleInput.value.trim())) {
+      titleInput.value = guessStsOutputName(file.name, idx);
+    }
+    showToast(`File "${file.name}" dimuat ke Adegan #${idx}`);
   });
 
-  $('btnRunSts').addEventListener('click', async () => {
-    if (!stsState.sourceBlob) {
-      return showToast('Rekam atau upload audio sumber terlebih dahulu.');
+  card.querySelector('.sts-gen-btn').addEventListener('click', () => processSingleStsScene(card));
+
+  container.appendChild(card);
+  return card;
+}
+
+async function renderLocalStsWavBlob(sourceBlob, preset, pitch, bassDb, echoMix) {
+  const arrBuf = await sourceBlob.arrayBuffer();
+  const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const decoded = await tempCtx.decodeAudioData(arrBuf.slice(0));
+  await tempCtx.close();
+
+  const outLength = Math.ceil((decoded.duration / pitch + 0.8) * decoded.sampleRate);
+  const offCtx = new OfflineAudioContext(1, outLength, decoded.sampleRate);
+
+  const src = offCtx.createBufferSource();
+  src.buffer = decoded;
+  src.playbackRate.value = pitch;
+
+  const lowShelf = offCtx.createBiquadFilter();
+  lowShelf.type = 'lowshelf';
+  lowShelf.frequency.value = 240;
+  lowShelf.gain.value = bassDb;
+
+  const highShelf = offCtx.createBiquadFilter();
+  highShelf.type = 'highshelf';
+  highShelf.frequency.value = 3200;
+  highShelf.gain.value = preset === 'radio' ? -4 : preset === 'high' ? 5 : 0;
+
+  let lastNode = highShelf;
+  src.connect(lowShelf);
+  lowShelf.connect(highShelf);
+
+  if (preset === 'robot') {
+    const osc = offCtx.createOscillator();
+    osc.frequency.value = 48;
+    const ringGain = offCtx.createGain();
+    ringGain.gain.value = 0.5;
+    osc.connect(ringGain.gain);
+    highShelf.connect(ringGain);
+    osc.start(0);
+    lastNode = ringGain;
+  }
+
+  const dryGain = offCtx.createGain();
+  dryGain.gain.value = 1.0;
+  lastNode.connect(dryGain);
+  dryGain.connect(offCtx.destination);
+
+  if (echoMix > 0.01) {
+    const delay = offCtx.createDelay(1.0);
+    delay.delayTime.value = preset === 'horror' ? 0.32 : 0.18;
+    const fb = offCtx.createGain();
+    fb.gain.value = Math.min(0.65, echoMix * 0.7);
+    const wetGain = offCtx.createGain();
+    wetGain.gain.value = echoMix;
+
+    lastNode.connect(delay);
+    delay.connect(fb);
+    fb.connect(delay);
+    delay.connect(wetGain);
+    wetGain.connect(offCtx.destination);
+  }
+
+  src.start(0);
+  const rendered = await offCtx.startRendering();
+  return audioBufferToWavBlob(rendered);
+}
+
+async function processSingleStsScene(card) {
+  const cardState = stsMultiState.cardData.get(card);
+  const statusEl = card.querySelector('.sts-status-text');
+  const outEl = card.querySelector('.sts-output');
+  const btn = card.querySelector('.sts-gen-btn');
+
+  if (!cardState || !cardState.sourceBlob) {
+    statusEl.textContent = '⚠️ Belum ada file audio/video sumber.';
+    return false;
+  }
+
+  const title = card.querySelector('.sts-title-input').value.trim() || 'v_sts';
+  const mode = card.querySelector('.sts-mode-select').value;
+  const profileId = card.querySelector('.sts-profile-select').value;
+  const preset = card.querySelector('.sts-preset-select').value;
+  const pitch = Number(card.querySelector('.sts-pitch-input').value) || 1.0;
+  const bassDb = Number(card.querySelector('.sts-bass-input').value) || 0;
+  const echoMix = Number(card.querySelector('.sts-echo-input').value) || 0;
+
+  btn.disabled = true;
+  btn.textContent = '⏳ Memproses...';
+  statusEl.textContent = mode === 'local' ? 'Merender efek lokal...' : 'Memproses Voice Changer AI...';
+
+  try {
+    let saved = null;
+
+    if (mode === 'local') {
+      const wavBlob = await renderLocalStsWavBlob(cardState.sourceBlob, preset, pitch, bassDb, echoMix);
+      const form = new FormData();
+      form.append('audio', wavBlob, `${title}.wav`);
+      form.append('title', `${title} (STS Lokal • ${preset})`);
+      form.append('type', 'local-sts');
+      form.append('profileName', `Lokal (${preset})`);
+      const res = await fetch('/api/exports', { method: 'POST', body: form });
+      saved = await res.json();
+      if (!res.ok) throw new Error(saved.error || 'Gagal menyimpan hasil lokal');
+    } else {
+      const endpoint = mode === 'fish' ? '/api/fish/sts' : '/api/ai/sts';
+      const form = new FormData();
+      form.append('audio', cardState.sourceBlob, cardState.sourceName);
+      form.append('profileId', profileId);
+      form.append('pitch', String(pitch));
+      form.append('rate', '1.0');
+      form.append('preview', 'false');
+      form.append('sceneTitle', title);
+
+      const res = await fetch(endpoint, { method: 'POST', body: form });
+      const raw = await res.text();
+      try {
+        saved = JSON.parse(raw);
+      } catch {
+        throw new Error(`Respon server tidak valid (HTTP ${res.status})`);
+      }
+      if (!res.ok) throw new Error(saved.error || 'Gagal memproses Speech-to-Speech');
     }
 
-    const mode = $('stsMode').value;
-    const preset = $('stsPreset').value;
-    const pitch = Number($('stsPitch').value) || 1.0;
-    const bassDb = Number($('stsBass').value) || 0;
-    const echoMix = Number($('stsEcho').value) || 0;
-    const box = $('stsResultBox');
-    const btn = $('btnRunSts');
+    let driveNote = '';
+    const driveFolderId = $('stsDriveEpisode')?.value || '';
+    const autoUpload = Boolean($('stsAutoUploadDrive')?.checked);
+    const targetName = (card.dataset.driveFilename || title).replace(/[^a-zA-Z0-9._-]+/g, '_');
 
-    btn.disabled = true;
-    btn.textContent = '⏳ Mengubah Suara...';
-    box.classList.remove('hidden');
+    if (autoUpload && driveFolderId) {
+      statusEl.textContent = '☁️ Mengupload ke Google Drive...';
+      try {
+        const up = await uploadExportToDrive(driveFolderId, saved.filename, targetName);
+        driveNote = ` • ☁️ Drive: ${escapeHtml(up.name)}`;
+        statusEl.textContent = `✅ Selesai & terupload ke Drive (${up.name})!`;
+      } catch (upErr) {
+        statusEl.textContent = `✅ Audio jadi, gagal upload Drive: ${upErr.message}`;
+      }
+    } else {
+      statusEl.textContent = '✅ Selesai!';
+    }
 
-    try {
-      if (mode === 'local') {
-        box.innerHTML = '⏳ Merender efek Voice Changer lokal di HP...';
-        const arrBuf = await stsState.sourceBlob.arrayBuffer();
-        const tmpCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const decoded = await tmpCtx.decodeAudioData(arrBuf.slice(0));
-        tmpCtx.close();
+    outEl.classList.remove('hidden');
+    outEl.innerHTML = `
+      <div class="label-between" style="flex-wrap:wrap; gap:6px;">
+        <strong>✅ ${escapeHtml(saved.title)}${driveNote}</strong>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" class="btn btn-outline btn-sm sts-upload-drive-btn">☁️ Upload Drive</button>
+          <a class="btn-link" href="${saved.audioUrl}" download="${saved.filename}">⬇ Download</a>
+        </div>
+      </div>
+      ${saved.transcript ? `<div class="list-item-meta" style="margin:4px 0;">Transkrip: "${escapeHtml(saved.transcript)}"</div>` : ''}
+      <audio controls src="${saved.audioUrl}" style="margin-top:6px;"></audio>
+    `;
 
-        const outDur = Math.max(0.5, decoded.duration / pitch + (echoMix > 0 ? 1.2 : 0.2));
-        const offline = new OfflineAudioContext(2, Math.ceil(44100 * outDur), 44100);
-        const src = offline.createBufferSource();
-        src.buffer = decoded;
-        src.playbackRate.value = pitch;
-
-        const bassFilter = offline.createBiquadFilter();
-        bassFilter.type = 'lowshelf';
-        bassFilter.frequency.value = 220;
-        bassFilter.gain.value = bassDb;
-
-        let lastNode = bassFilter;
-        src.connect(bassFilter);
-
-        if (preset === 'radio') {
-          const bp = offline.createBiquadFilter();
-          bp.type = 'bandpass';
-          bp.frequency.value = 1400;
-          bp.Q.value = 1.1;
-          lastNode.connect(bp);
-          lastNode = bp;
-        } else if (preset === 'robot') {
-          const ringGain = offline.createGain();
-          ringGain.gain.value = 0.0;
-          const osc = offline.createOscillator();
-          osc.type = 'sine';
-          osc.frequency.value = 55;
-          const oscGain = offline.createGain();
-          oscGain.gain.value = 0.85;
-          osc.connect(oscGain).connect(ringGain.gain);
-          osc.start(0);
-          osc.stop(outDur);
-          lastNode.connect(ringGain);
-          lastNode = ringGain;
-        }
-
-        lastNode.connect(offline.destination);
-        if (echoMix > 0) {
-          const conv = offline.createConvolver();
-          conv.buffer = createImpulseResponse(offline, preset === 'horror' ? 2.8 : 1.4, preset === 'horror' ? 1.8 : 2.6);
-          const wet = offline.createGain();
-          wet.gain.value = echoMix;
-          lastNode.connect(conv).connect(wet).connect(offline.destination);
-        }
-
-        src.start(0);
-        const rendered = await offline.startRendering();
-        const wavBlob = audioBufferToWavBlob(rendered);
-        const previewUrl = URL.createObjectURL(wavBlob);
-
-        box.innerHTML = `
-          <div class="label-between">
-            <strong>🎧 Preview Voice Changer Lokal (${escapeHtml(preset.toUpperCase())})</strong>
-          </div>
-          <audio controls autoplay src="${previewUrl}" style="margin:8px 0;"></audio>
-          <div class="action-row">
-            <button id="btnConfirmStsLocal" class="btn btn-primary" type="button">✅ Fixkan &amp; Simpan WAV</button>
-          </div>
-        `;
-
-        $('btnConfirmStsLocal').addEventListener('click', async () => {
-          const cBtn = $('btnConfirmStsLocal');
-          cBtn.disabled = true;
-          cBtn.textContent = 'Menyimpan...';
-          const form = new FormData();
-          form.append('title', `Voice Changer (${preset})`);
-          form.append('type', 'local-sts');
-          form.append('profileName', `Efek ${preset}`);
-          form.append('audio', wavBlob, `voice_changer_${preset}.wav`);
-          const res = await fetch('/api/exports', { method: 'POST', body: form });
-          const saved = await res.json();
-          if (res.ok) {
-            box.innerHTML = `
-              <div class="label-between">
-                <strong>✅ Tersimpan (${escapeHtml(saved.title)})</strong>
-                <a class="btn-link" href="${saved.audioUrl}" download="${saved.filename}">⬇ Download WAV</a>
-              </div>
-              <audio controls src="${saved.audioUrl}" style="margin-top:8px;"></audio>
-            `;
-            showToast('Hasil Voice Changer disimpan & siap download!');
-            await loadExports();
-          } else {
-            showToast('Gagal menyimpan hasil.');
-            cBtn.disabled = false;
-            cBtn.textContent = '✅ Fixkan & Simpan WAV';
-          }
-        });
-      } else {
-        const endpoint = mode === 'fish' ? '/api/fish/sts' : '/api/ai/sts';
-        const profileId = $('stsTargetProfile').value;
-        box.innerHTML =
-          mode === 'fish'
-            ? '⏳ Memproses Speech-to-Speech via Fish Audio (Transkrip → Kloning Suara Fasih ID)...'
-            : '⏳ Memproses Voice Conversion murni via Colab Seed-VC...';
-
-        const form = new FormData();
-        form.append('audio', stsState.sourceBlob, stsState.sourceName);
-        form.append('profileId', profileId);
-        form.append('pitch', String(pitch));
-        form.append('preview', 'true');
-
-        const res = await fetch(endpoint, { method: 'POST', body: form });
-        const raw = await res.text();
-        let data = null;
+    const upBtn = outEl.querySelector('.sts-upload-drive-btn');
+    if (upBtn) {
+      upBtn.addEventListener('click', async () => {
+        const fid = $('stsDriveEpisode')?.value || '';
+        if (!fid) return showToast('Pilih folder Episode Google Drive dulu di atas.');
+        upBtn.disabled = true;
+        upBtn.textContent = '⏳ Upload...';
         try {
-          data = JSON.parse(raw);
-        } catch {
-          box.innerHTML = `<strong>Gagal (HTTP ${res.status}):</strong> Timeout atau server terputus.`;
-          return;
+          const up = await uploadExportToDrive(fid, saved.filename, targetName);
+          upBtn.textContent = `✅ ${up.name}`;
+          showToast(`Berhasil upload ${up.name} ke Google Drive!`);
+        } catch (err) {
+          upBtn.disabled = false;
+          upBtn.textContent = '☁️ Upload Drive';
+          showToast(`Gagal upload Drive: ${err.message}`);
         }
-        if (!res.ok) {
-          box.innerHTML = `<strong>Error:</strong> ${escapeHtml(data.error || 'Gagal')}<br><small>${escapeHtml(data.hint || '')}</small>`;
-          return;
-        }
+      });
+    }
 
-        const transcriptHtml = data.transcript
-          ? `<p class="hint" style="margin:6px 0;"><strong>Teks terdeteksi:</strong> "${escapeHtml(data.transcript)}"</p>`
-          : '';
+    await loadExports();
+    return true;
+  } catch (err) {
+    statusEl.textContent = `❌ ${err.message}`;
+    return false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '▶ Proses Adegan Ini';
+  }
+}
 
-        box.innerHTML = `
-          <div class="label-between">
-            <strong>🎧 Review Preview (${escapeHtml(data.title)})</strong>
-          </div>
-          ${transcriptHtml}
-          <audio controls autoplay src="${data.audioUrl}" style="margin:8px 0;"></audio>
-          <div class="action-row">
-            <button id="btnConfirmStsServer" class="btn btn-primary" type="button">✅ Fixkan &amp; Simpan untuk Download</button>
-          </div>
-        `;
+if ($('btnAddStsScene')) {
+  $('btnAddStsScene').addEventListener('click', () => addStsSceneCard());
+}
 
-        $('btnConfirmStsServer').addEventListener('click', async () => {
-          const cBtn = $('btnConfirmStsServer');
-          cBtn.disabled = true;
-          cBtn.textContent = 'Menyimpan...';
-          const cRes = await fetch('/api/exports/confirm', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              filename: data.filename,
-              title: data.title,
-              type: data.type,
-              profileName: data.profileName
-            })
-          });
-          const saved = await cRes.json();
-          if (cRes.ok) {
-            box.innerHTML = `
-              <div class="label-between">
-                <strong>✅ Tersimpan (${escapeHtml(saved.title)})</strong>
-                <a class="btn-link" href="${saved.audioUrl}" download="${saved.filename}">⬇ Download Audio</a>
-              </div>
-              <audio controls src="${saved.audioUrl}" style="margin-top:8px;"></audio>
-            `;
-            showToast('Voice Changer difixkan & siap download!');
-            await loadExports();
-          } else {
-            showToast(saved.error || 'Gagal menyimpan.');
-            cBtn.disabled = false;
-            cBtn.textContent = '✅ Fixkan & Simpan untuk Download';
-          }
+if ($('stsBulkUpload')) {
+  $('stsBulkUpload').addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    files.forEach((file) => {
+      addStsSceneCard({
+        sourceBlob: file,
+        sourceName: file.name,
+        title: guessStsOutputName(file.name, stsMultiState.counter + 1)
+      });
+    });
+    e.target.value = '';
+    showToast(`✅ ${files.length} file ditambahkan ke Multi-Adegan Voice Changer!`);
+  });
+}
+
+if ($('btnLoadStsDriveMedia')) {
+  $('btnLoadStsDriveMedia').addEventListener('click', async () => {
+    const folderId = $('stsDriveEpisode').value;
+    if (!folderId) return showToast('Pilih folder Episode Google Drive terlebih dahulu.');
+    const btn = $('btnLoadStsDriveMedia');
+    btn.disabled = true;
+    btn.textContent = '⏳ Mengambil dari Drive...';
+    try {
+      const res = await fetch(`/api/drive/media?folderId=${encodeURIComponent(folderId)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal membaca file media di Drive.');
+      const media = (data.media || []).filter((m) => !/_reels_/i.test(m.name) && !/^v\d+/i.test(m.name));
+      if (!media.length) throw new Error('Belum ada file video/audio sumber (misal 01.mp4, 03.mp4, 07.mp4) di folder ini.');
+
+      $('stsScenesContainer').innerHTML = '';
+      stsMultiState.counter = 0;
+
+      for (const item of media) {
+        const dl = await fetch(`/api/drive/download?fileId=${encodeURIComponent(item.id)}`);
+        if (!dl.ok) continue;
+        const blob = await dl.blob();
+        const outName = guessStsOutputName(item.name, stsMultiState.counter + 1);
+        addStsSceneCard({
+          sourceBlob: blob,
+          sourceName: item.name,
+          title: outName,
+          driveFilename: outName
         });
       }
+      showToast(`✅ ${media.length} file media dari Drive siap diproses di Multi-Adegan Voice Changer!`);
     } catch (err) {
-      box.innerHTML = `Gagal memproses: ${escapeHtml(err.message)}`;
+      showToast(`❌ ${err.message}`);
     } finally {
       btn.disabled = false;
-      btn.textContent = '🎭 Preview Hasil Voice Changer';
+      btn.textContent = '📥 Ambil Video/Audio dari Drive';
     }
+  });
+}
+
+if ($('btnRunAllStsScenes')) {
+  $('btnRunAllStsScenes').addEventListener('click', async () => {
+    const cards = Array.from(document.querySelectorAll('#stsScenesContainer .scene-card'));
+    const readyCards = cards.filter((c) => stsMultiState.cardData.get(c)?.sourceBlob);
+    if (!readyCards.length) {
+      return showToast('Upload atau ambil minimal 1 file audio/video sumber terlebih dahulu.');
+    }
+
+    const btn = $('btnRunAllStsScenes');
+    const progBox = $('stsBatchProgress');
+    const progText = $('stsBatchText');
+    const progPct = $('stsBatchPct');
+    const progBar = $('stsBatchBar');
+
+    btn.disabled = true;
+    progBox.classList.remove('hidden');
+
+    let okCount = 0;
+    for (let i = 0; i < readyCards.length; i++) {
+      const pct = Math.round((i / readyCards.length) * 100);
+      progText.textContent = `Memproses Adegan STS ${i + 1} dari ${readyCards.length}...`;
+      progPct.textContent = `${pct}%`;
+      progBar.style.width = `${pct}%`;
+
+      const ok = await processSingleStsScene(readyCards[i]);
+      if (ok) okCount++;
+    }
+
+    progText.textContent = `Selesai! ${okCount}/${readyCards.length} adegan Voice Changer berhasil dibuat.`;
+    progPct.textContent = '100%';
+    progBar.style.width = '100%';
+    btn.disabled = false;
+    showToast(`✅ Batch Voice Changer selesai (${okCount}/${readyCards.length})!`);
   });
 }
 
 // Init
 drawIdleWaveform();
-checkAutoConnectWorkerFromUrl().then(() => checkHealth());
+checkAutoConnectWorkerFromUrl().then(() => checkHealth()).then(() => initDriveSync());
 loadSavedSettings().then(() => {
-  loadProfiles();
+  loadProfiles().then(() => {
+    if ($('stsScenesContainer') && !$('stsScenesContainer').children.length) {
+      addStsSceneCard({ title: 'v01' });
+      addStsSceneCard({ title: 'v03' });
+      addStsSceneCard({ title: 'v07' });
+    }
+  });
   loadExports();
 });
 

@@ -70,6 +70,7 @@ const initialSettings = readJson(SETTINGS_DB, {});
 let aiWorkerUrl = (process.env.AI_WORKER_URL || initialSettings.aiWorkerUrl || '').replace(/\/$/, '');
 let fishApiKey = (process.env.FISH_API_KEY || initialSettings.fishApiKey || '').trim();
 let fishModel = (process.env.FISH_MODEL || initialSettings.fishModel || 's3-pro-free').trim();
+let driveBridgeUrl = (process.env.DRIVE_BRIDGE_URL || initialSettings.driveBridgeUrl || '').trim();
 
 app.use(cors());
 app.use(express.json({ limit: '25mb' }));
@@ -126,7 +127,9 @@ app.get('/api/health', async (req, res) => {
     aiWorkerOnline: workerOnline,
     aiWorkerInfo: workerInfo,
     fishConfigured: Boolean(fishApiKey),
-    fishModel
+    fishModel,
+    driveConfigured: Boolean(driveBridgeUrl),
+    driveBridgeUrl
   });
 });
 
@@ -186,17 +189,146 @@ app.post('/api/config/worker', async (req, res) => {
   res.json({ aiWorkerUrl, aiWorkerOnline: online });
 });
 
+// Google Drive Sync Bridge Config & Proxy
+async function callDriveBridge(queryParams, postBody = null) {
+  if (!driveBridgeUrl) {
+    throw new Error('URL Google Drive Sync belum diatur. Tempel URL Web App Apps Script di sidebar.');
+  }
+  const url = new URL(driveBridgeUrl);
+  if (queryParams) {
+    for (const [k, v] of Object.entries(queryParams)) {
+      if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+    }
+  }
+  const opts = postBody
+    ? {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(postBody),
+        redirect: 'follow'
+      }
+    : { method: 'GET', redirect: 'follow' };
+  const r = await fetch(url.toString(), opts);
+  const text = await r.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(`Respon Google Drive Bridge bukan JSON (HTTP ${r.status}). Pastikan Web App di-deploy dengan akses "Anyone".`);
+  }
+  if (!r.ok || data.ok === false) {
+    throw new Error(data.error || `Drive Bridge error (HTTP ${r.status})`);
+  }
+  return data;
+}
+
+app.post('/api/config/drive', async (req, res) => {
+  const url = String(req.body?.url || '').trim();
+  if (url && !/^https:\/\/script\.google\.com\//i.test(url)) {
+    return res.status(400).json({ error: 'URL harus berupa Web App Google Apps Script (https://script.google.com/...)' });
+  }
+  driveBridgeUrl = url;
+  const saved = readJson(SETTINGS_DB, {});
+  saved.driveBridgeUrl = driveBridgeUrl;
+  writeJson(SETTINGS_DB, saved);
+
+  if (!driveBridgeUrl) {
+    return res.json({ driveConfigured: false, valid: false });
+  }
+  try {
+    const info = await callDriveBridge({ action: 'ping' });
+    res.json({ driveConfigured: true, valid: true, rootName: info.rootName || 'Google Drive' });
+  } catch (err) {
+    res.json({ driveConfigured: true, valid: false, error: err.message });
+  }
+});
+
+app.get('/api/drive/episodes', async (req, res) => {
+  try {
+    const data = await callDriveBridge({ action: 'episodes' });
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.get('/api/drive/scenes', async (req, res) => {
+  try {
+    const folderId = String(req.query.folderId || '').trim();
+    const data = await callDriveBridge({ action: 'scenes', folderId });
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.get('/api/drive/media', async (req, res) => {
+  try {
+    const folderId = String(req.query.folderId || '').trim();
+    const data = await callDriveBridge({ action: 'media', folderId });
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.get('/api/drive/download', async (req, res) => {
+  try {
+    const fileId = String(req.query.fileId || '').trim();
+    if (!fileId) return res.status(400).json({ error: 'fileId wajib diisi.' });
+    const data = await callDriveBridge({ action: 'download', fileId });
+    const buf = Buffer.from(data.base64 || '', 'base64');
+    res.setHeader('Content-Type', data.mimeType || 'application/octet-stream');
+    res.setHeader('X-Drive-Filename', encodeURIComponent(data.name || 'media.mp4'));
+    res.send(buf);
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
+app.post('/api/drive/upload', async (req, res) => {
+  try {
+    const { folderId, exportFilename, targetFilename } = req.body || {};
+    if (!folderId) return res.status(400).json({ error: 'Pilih folder Episode Google Drive terlebih dahulu.' });
+    const safeFile = path.basename(String(exportFilename || ''));
+    let filePath = path.join(EXPORTS_DIR, safeFile);
+    if (!fs.existsSync(filePath)) {
+      filePath = path.join(PREVIEWS_DIR, safeFile);
+    }
+    if (!safeFile || !fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'File audio hasil export tidak ditemukan di server lokal.' });
+    }
+    const ext = path.extname(safeFile).toLowerCase() || '.mp3';
+    const mimeType = ext === '.wav' ? 'audio/wav' : ext === '.mp3' ? 'audio/mpeg' : 'application/octet-stream';
+    let finalName = String(targetFilename || safeFile).trim();
+    if (!path.extname(finalName)) finalName += ext;
+
+    const base64 = fs.readFileSync(filePath).toString('base64');
+    const result = await callDriveBridge(null, {
+      action: 'upload',
+      folderId,
+      filename: finalName,
+      mimeType,
+      base64
+    });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+
 // Persistent User Settings CRUD (stays intact across updates)
 app.get('/api/settings', (req, res) => {
   const s = readJson(SETTINGS_DB, {});
   const { fishApiKey: _hidden, ...safeSettings } = s;
-  res.json({ ...safeSettings, fishConfigured: Boolean(fishApiKey), fishModel });
+  res.json({ ...safeSettings, fishConfigured: Boolean(fishApiKey), fishModel, driveConfigured: Boolean(driveBridgeUrl), driveBridgeUrl });
 });
 
 app.post('/api/settings', (req, res) => {
   const current = readJson(SETTINGS_DB, {});
   const body = { ...(req.body || {}) };
   delete body.fishApiKey; // managed via /api/config/fish
+  delete body.driveBridgeUrl; // managed via /api/config/drive
   const updated = { ...current, ...body };
   writeJson(SETTINGS_DB, updated);
   const { fishApiKey: _hidden, ...safeSettings } = updated;
@@ -569,6 +701,7 @@ app.post('/api/fish/sts', uploadMemory.single('audio'), async (req, res) => {
   const profileId = req.body.profileId || '';
   const rate = Number(req.body.rate) || 1.0;
   const preview = req.body.preview !== 'false';
+  const sceneTitle = String(req.body.sceneTitle || '').trim();
 
   const profiles = readJson(PROFILES_DB, []);
   const profile = profiles.find((p) => p.id === profileId);
@@ -635,7 +768,8 @@ app.post('/api/fish/sts', uploadMemory.single('audio'), async (req, res) => {
       mp3Buffers.push(Buffer.from(await fishRes.arrayBuffer()));
     }
 
-    const outName = `fish_sts_${Date.now()}.mp3`;
+    const cleanSlug = sceneTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const outName = `${cleanSlug || 'fish_sts'}_${Date.now()}.mp3`;
     const targetDir = preview ? PREVIEWS_DIR : EXPORTS_DIR;
     fs.writeFileSync(path.join(targetDir, outName), Buffer.concat(mp3Buffers));
 
@@ -643,7 +777,9 @@ app.post('/api/fish/sts', uploadMemory.single('audio'), async (req, res) => {
       id: `exp_${Date.now()}`,
       preview,
       transcript,
-      title: `Voice Changer Fish (${profile ? profile.name : 'Default'})`,
+      title: sceneTitle
+        ? `${sceneTitle} (STS Fish • ${profile ? profile.name : 'Default'})`
+        : `Voice Changer Fish (${profile ? profile.name : 'Default'})`,
       type: 'fish-sts',
       profileName: profile ? profile.name : 'Fish Audio',
       filename: outName,
@@ -683,6 +819,7 @@ app.post('/api/ai/sts', uploadMemory.single('audio'), async (req, res) => {
 
   const preview = req.body.preview !== 'false';
   const pitch = Number(req.body.pitch) || 1.0;
+  const sceneTitle = String(req.body.sceneTitle || '').trim();
 
   try {
     const profilePath = path.join(PROFILES_DIR, profile.filename);
@@ -703,14 +840,17 @@ app.post('/api/ai/sts', uploadMemory.single('audio'), async (req, res) => {
     }
 
     const arrayBuffer = await workerRes.arrayBuffer();
-    const outName = `ai_sts_${Date.now()}.wav`;
+    const cleanSlug = sceneTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const outName = `${cleanSlug || 'ai_sts'}_${Date.now()}.wav`;
     const targetDir = preview ? PREVIEWS_DIR : EXPORTS_DIR;
     fs.writeFileSync(path.join(targetDir, outName), Buffer.from(arrayBuffer));
 
     const item = {
       id: `exp_${Date.now()}`,
       preview,
-      title: `Voice Changer AI (${profile.name})`,
+      title: sceneTitle
+        ? `${sceneTitle} (STS AI • ${profile.name})`
+        : `Voice Changer AI (${profile.name})`,
       type: 'ai-sts',
       profileName: profile.name,
       filename: outName,
