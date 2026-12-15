@@ -694,52 +694,58 @@ app.post('/api/fish/sts', uploadMemory.single('audio'), async (req, res) => {
       hint: 'Tempel API Key Fish Audio Anda di sidebar lalu klik Simpan & Tes.'
     });
   }
-  if (!req.file) {
-    return res.status(400).json({ error: 'Audio sumber wajib direkam atau diunggah.' });
-  }
-
   const profileId = req.body.profileId || '';
   const rate = Number(req.body.rate) || 1.0;
   const preview = req.body.preview !== 'false';
   const sceneTitle = String(req.body.sceneTitle || '').trim();
+  const manualTranscript = String(req.body.transcript || req.body.text || '').trim();
+
+  if (!req.file && !manualTranscript) {
+    return res.status(400).json({ error: 'Audio sumber atau teks dialog wajib diisi.' });
+  }
 
   const profiles = readJson(PROFILES_DB, []);
   const profile = profiles.find((p) => p.id === profileId);
 
   try {
-    // 1. Transkrip audio sumber via Fish Audio ASR
-    const asrForm = new FormData();
-    asrForm.append('audio', new Blob([req.file.buffer]), req.file.originalname || 'input.wav');
-    asrForm.append('language', 'id');
-    asrForm.append('ignore_timestamps', 'true');
+    let transcript = manualTranscript;
 
-    const asrRes = await fetch('https://api.fish.audio/v1/asr', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${fishApiKey}`,
-        model: 'transcribe-2-pro'
-      },
-      body: asrForm
-    });
-
-    if (!asrRes.ok) {
-      const errText = await asrRes.text();
-      return res.status(asrRes.status).json({
-        error: `Fish ASR Error (${asrRes.status}): ${errText}`
-      });
-    }
-
-    const asrJson = await asrRes.json();
-    const transcript = (asrJson.text || '').trim();
+    // 1. Jika teks belum tersedia, transkrip audio sumber via Fish Audio ASR (berbayar)
     if (!transcript) {
-      return res.status(400).json({ error: 'Tidak ada ucapan yang terdeteksi dari audio tersebut.' });
+      const asrForm = new FormData();
+      asrForm.append('audio', new Blob([req.file.buffer]), req.file.originalname || 'input.wav');
+      asrForm.append('language', 'id');
+      asrForm.append('ignore_timestamps', 'true');
+
+      const asrRes = await fetch('https://api.fish.audio/v1/asr', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${fishApiKey}`,
+          model: 'transcribe-2-pro'
+        },
+        body: asrForm
+      });
+
+      if (!asrRes.ok) {
+        const errText = await asrRes.text();
+        return res.status(asrRes.status).json({
+          error: `Fish ASR berbayar (${asrRes.status}). Isi kotak "Teks Dialog" (atau Ambil dari Drive) agar 100% GRATIS tanpa Fish ASR! Detail: ${errText}`
+        });
+      }
+
+      const asrJson = await asrRes.json();
+      transcript = (asrJson.text || '').trim();
+      if (!transcript) {
+        return res.status(400).json({ error: 'Tidak ada ucapan yang terdeteksi dari audio tersebut.' });
+      }
     }
 
-    // 2. Ucapkan ulang dengan suara profil target via Fish Audio TTS
+    // 2. Ucapkan ulang dengan suara profil target via Fish Audio TTS (Gratis)
     const referenceId = profile ? await ensureFishVoiceId(profile, profiles) : null;
     const chunks = splitTextForEdgeTts(transcript, 1200);
     const mp3Buffers = [];
     const safeSpeed = Math.max(0.5, Math.min(2.0, rate));
+    let activeModel = fishModel || 's3-pro-free';
 
     for (const chunk of chunks) {
       const bodyObj = {
@@ -751,15 +757,28 @@ app.post('/api/fish/sts', uploadMemory.single('audio'), async (req, res) => {
       };
       if (referenceId) bodyObj.reference_id = referenceId;
 
-      const fishRes = await fetch('https://api.fish.audio/v1/tts', {
+      let fishRes = await fetch('https://api.fish.audio/v1/tts', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${fishApiKey}`,
           'Content-Type': 'application/json',
-          model: fishModel || 's3-pro-free'
+          model: activeModel
         },
         body: JSON.stringify(bodyObj)
       });
+
+      if (fishRes.status === 402 && activeModel !== 's2.1-pro-free') {
+        activeModel = 's2.1-pro-free';
+        fishRes = await fetch('https://api.fish.audio/v1/tts', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${fishApiKey}`,
+            'Content-Type': 'application/json',
+            model: activeModel
+          },
+          body: JSON.stringify(bodyObj)
+        });
+      }
 
       if (!fishRes.ok) {
         const errText = await fishRes.text();

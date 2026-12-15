@@ -1921,6 +1921,11 @@ function addStsSceneCard(opts = {}) {
       </div>
     </div>
 
+    <div class="form-row sts-transcript-wrap" style="margin-bottom:8px;">
+      <label style="font-size:0.8rem;">Teks Dialog (Otomatis dari Drive • Gratis Rp 0 tanpa Fish ASR)</label>
+      <textarea class="sts-transcript-input" rows="2" placeholder="Opsional: isi teks dialog agar Fish Audio 100% gratis (tanpa biaya ASR)...">${escapeHtml(opts.transcript || '')}</textarea>
+    </div>
+
     <div class="action-row">
       <button type="button" class="btn btn-primary btn-sm sts-gen-btn">▶ Proses Adegan Ini</button>
       <span class="list-item-meta sts-status-text"></span>
@@ -2147,6 +2152,8 @@ async function processSingleStsScene(card) {
       form.append('rate', '1.0');
       form.append('preview', 'false');
       form.append('sceneTitle', title);
+      const transcriptText = (card.querySelector('.sts-transcript-input')?.value || '').trim();
+      if (transcriptText) form.append('transcript', transcriptText);
 
       const res = await fetch(endpoint, { method: 'POST', body: form });
       const raw = await res.text();
@@ -2254,6 +2261,19 @@ if ($('btnLoadStsDriveMedia')) {
       const media = (data.media || []).filter((m) => !/_reels_/i.test(m.name) && !/^v\d+/i.test(m.name));
       if (!media.length) throw new Error('Belum ada file video/audio sumber (misal 01.mp4, 03.mp4, 07.mp4) di folder ini.');
 
+      // Ambil scenes.json sekalian agar teks dialog otomatis terisi (100% gratis tanpa Fish ASR!)
+      const transcriptMap = {};
+      try {
+        const sRes = await fetch(`/api/drive/scenes?folderId=${encodeURIComponent(folderId)}`);
+        if (sRes.ok) {
+          const sData = await sRes.json();
+          (sData.scenes || []).forEach((sc) => {
+            if (sc.filename) transcriptMap[sc.filename.toLowerCase()] = sc.text || '';
+            if (sc.id) transcriptMap[`v${String(sc.id).padStart(2, '0')}`.toLowerCase()] = sc.text || '';
+          });
+        }
+      } catch {}
+
       $('stsScenesContainer').innerHTML = '';
       stsMultiState.counter = 0;
 
@@ -2266,7 +2286,8 @@ if ($('btnLoadStsDriveMedia')) {
           sourceBlob: blob,
           sourceName: item.name,
           title: outName,
-          driveFilename: outName
+          driveFilename: outName,
+          transcript: transcriptMap[outName.toLowerCase()] || ''
         });
       }
       showToast(`✅ ${media.length} file media dari Drive siap diproses di Multi-Adegan Voice Changer!`);
