@@ -29,10 +29,17 @@ if errorlevel 1 (
 )
 
 echo [1/2] Mengambil update terbaru dari GitHub...
-git pull origin main
+git fetch origin main
 if errorlevel 1 (
     color 0C
-    echo [ERROR] Gagal mengambil update dari GitHub.
+    echo [ERROR] Gagal menghubungi GitHub. Cek koneksi internet Anda!
+    pause
+    exit /b 1
+)
+git reset --hard origin/main
+if errorlevel 1 (
+    color 0C
+    echo [ERROR] Gagal menyinkronkan file update dari GitHub.
     pause
     exit /b 1
 )

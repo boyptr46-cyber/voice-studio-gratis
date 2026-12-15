@@ -74,13 +74,14 @@ if exist ".git" (
         set "OLD_HEAD="
         set "NEW_HEAD="
         for /f "tokens=*" %%h in ('git rev-parse HEAD 2^>nul') do set "OLD_HEAD=%%h"
-        git pull --ff-only origin main >nul 2>&1
+        git fetch origin main >nul 2>&1
         if errorlevel 1 (
-            echo [INFO] Lewati auto-update ^(offline atau ada perubahan lokal^).
+            echo [INFO] Lewati auto-update ^(sedang offline / gagal menghubungi GitHub^).
         ) else (
-            for /f "tokens=*" %%h in ('git rev-parse HEAD 2^>nul') do set "NEW_HEAD=%%h"
+            for /f "tokens=*" %%h in ('git rev-parse origin/main 2^>nul') do set "NEW_HEAD=%%h"
             if not "!OLD_HEAD!"=="!NEW_HEAD!" (
-                echo [OK] Update baru ditemukan dan berhasil disinkronkan dari GitHub!
+                echo [OK] Update baru ditemukan! Menyinkronkan dari GitHub...
+                git reset --hard origin/main >nul 2>&1
                 echo [INFO] Memperbarui library Node.js...
                 call npm install
                 if "!IS_OUTSIDE!"=="1" (
