@@ -1181,7 +1181,7 @@ let saveSettingsTimer = null;
 let isRestoringSettings = false;
 
 function collectScenesData() {
-  return Array.from(document.querySelectorAll('.scene-card')).map((card) => ({
+  return Array.from(document.querySelectorAll('#scenesContainer .scene-card')).map((card) => ({
     title: card.querySelector('.scene-title-input')?.value || '',
     profileId: card.querySelector('.scene-profile-select')?.value || '',
     engine: card.querySelector('.scene-engine-select')?.value || 'ai',
@@ -1493,8 +1493,8 @@ $('btnAddScene').addEventListener('click', () => {
 });
 
 $('btnGenerateAllScenes').addEventListener('click', async () => {
-  const cards = Array.from(document.querySelectorAll('.scene-card')).filter(
-    (c) => c.querySelector('.scene-text-input').value.trim().length > 0
+  const cards = Array.from(document.querySelectorAll('#scenesContainer .scene-card')).filter(
+    (c) => (c.querySelector('.scene-text-input')?.value || '').trim().length > 0
   );
   if (!cards.length) {
     return showToast('Isi minimal 1 naskah adegan terlebih dahulu.');
