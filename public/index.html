@@ -296,9 +296,31 @@
               </div>
             </div>
 
-            <div class="action-row" style="margin: 14px 0;">
+            <!-- Pengaturan Global Semua Adegan (Tab 3) -->
+            <div class="form-row two-col" style="margin: 12px 0 8px 0;">
+              <div>
+                <label for="scenesDefaultEngine">Mesin Suara (Untuk Semua Adegan)</label>
+                <select id="scenesDefaultEngine">
+                  <option value="fish">🐟 Fish Audio Clone (ID / EN)</option>
+                  <option value="ai">🤖 AI Voice Clone (Colab)</option>
+                  <option value="free-auto">🔊 Neural Gratis MP3 (Otomatis)</option>
+                  <option value="id-ID-ArdiNeural">🔊 Neural Gratis MP3 (Ardi - Pria ID)</option>
+                  <option value="id-ID-GadisNeural">🔊 Neural Gratis MP3 (Gadis - Wanita ID)</option>
+                  <option value="en-US-GuyNeural">🔊 Neural Gratis MP3 (Guy - Pria US)</option>
+                  <option value="en-US-JennyNeural">🔊 Neural Gratis MP3 (Jenny - Wanita US)</option>
+                </select>
+              </div>
+              <div>
+                <label for="scenesDefaultProfile">Profil Suara (Untuk Semua Adegan)</label>
+                <select id="scenesDefaultProfile"></select>
+              </div>
+            </div>
+
+            <div class="action-row" style="margin: 10px 0 14px 0;">
+              <button id="btnApplyAllScenes" class="btn btn-accent" type="button" title="Terapkan Mesin Suara & Profil Suara di atas ke semua adegan sekaligus">🔄 Update All Adegan</button>
               <button id="btnAddScene" class="btn btn-outline" type="button">➕ Tambah Adegan</button>
               <button id="btnGenerateAllScenes" class="btn btn-primary" type="button">⚡ Buat Semua Adegan (Terpisah)</button>
+              <button id="btnUploadAllScenesDrive" class="btn btn-outline" type="button">☁️ Upload Semua ke Drive</button>
             </div>
 
             <div id="scenesBatchProgress" class="progress-box hidden">
@@ -344,29 +366,31 @@
               </div>
             </div>
 
-            <!-- Pengaturan Default Multi-Adegan STS -->
+            <!-- Pengaturan Global Multi-Adegan STS -->
             <div class="form-row two-col" style="margin-bottom: 10px;">
               <div>
-                <label for="stsDefaultMode">Mode Default Adegan Baru</label>
+                <label for="stsDefaultMode">Mesin / Mode Suara (Untuk Semua Adegan)</label>
                 <select id="stsDefaultMode">
-                  <option value="fish">🐟 Fish Audio Speech-to-Speech (Fasih ID)</option>
+                  <option value="fish">🐟 Fish Audio Speech-to-Speech (ID / EN)</option>
                   <option value="ai">🤖 AI Voice Conversion (Colab Seed-VC)</option>
                   <option value="local">🎛️ Efek Lokal Gratis (Instan di HP)</option>
                 </select>
               </div>
               <div>
-                <label for="stsDefaultProfile">Profil Suara Target Default</label>
+                <label for="stsDefaultProfile">Profil Suara Target (Untuk Semua Adegan)</label>
                 <select id="stsDefaultProfile"></select>
               </div>
             </div>
 
             <div class="action-row" style="margin: 14px 0;">
+              <button id="btnApplyAllSts" class="btn btn-accent" type="button" title="Terapkan Mode & Profil Suara di atas ke semua adegan sekaligus">🔄 Update All Adegan</button>
               <label class="btn btn-outline file-label">
                 📁 Upload Banyak File (Audio/Video)
                 <input id="stsBulkUpload" type="file" accept="audio/*,video/*" multiple hidden />
               </label>
               <button id="btnAddStsScene" class="btn btn-outline" type="button">➕ Tambah Adegan STS</button>
               <button id="btnRunAllStsScenes" class="btn btn-primary" type="button">⚡ Proses Semua Adegan (Terpisah)</button>
+              <button id="btnUploadAllStsDrive" class="btn btn-outline" type="button">☁️ Upload Semua ke Drive</button>
             </div>
 
             <div id="stsBatchProgress" class="progress-box hidden">

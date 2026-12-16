@@ -163,12 +163,14 @@ function renderProfiles() {
   const list = $('profilesList');
   const navSelect = $('narratorProfile');
   const musSelect = $('musicProfile');
+  const scenesDefault = $('scenesDefaultProfile');
   const stsDefault = $('stsDefaultProfile');
 
   if (!state.profiles.length) {
     list.innerHTML = '<p class="empty-text">Belum ada profil suara. Silakan rekam atau unggah sampel di atas.</p>';
     navSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
     musSelect.innerHTML = '<option value="">-- Belum ada profil --</option>';
+    if (scenesDefault) scenesDefault.innerHTML = '<option value="">-- Belum ada profil --</option>';
     if (stsDefault) stsDefault.innerHTML = '<option value="">-- Belum ada profil --</option>';
     if (typeof refreshSceneVoiceOptions === 'function') refreshSceneVoiceOptions();
     if (typeof refreshStsProfileOptions === 'function') refreshStsProfileOptions();
@@ -194,6 +196,7 @@ function renderProfiles() {
     .join('');
   navSelect.innerHTML = optionsHtml;
   musSelect.innerHTML = optionsHtml;
+  if (scenesDefault) scenesDefault.innerHTML = optionsHtml;
   if (stsDefault) stsDefault.innerHTML = optionsHtml;
   syncPitchFromSelectedProfile();
   if (typeof refreshSceneVoiceOptions === 'function') refreshSceneVoiceOptions();
@@ -1338,10 +1341,10 @@ function addSceneCard(initialTitle = '', initialText = '', saved = null) {
   const sceneId = `scene_${Date.now()}_${num}`;
   const title = saved?.title || initialTitle || `Adegan ${num}`;
   const text = saved?.text ?? initialText;
-  const engine = saved?.engine || 'ai';
+  const engine = saved?.engine || $('scenesDefaultEngine')?.value || (state.fishConfigured ? 'fish' : 'ai');
   const pitch = saved?.pitch ?? 1.0;
   const rate = saved?.rate ?? 1.0;
-  const profileId = saved?.profileId || '';
+  const profileId = saved?.profileId || $('scenesDefaultProfile')?.value || '';
 
   const card = document.createElement('div');
   card.className = 'scene-card';
@@ -1360,11 +1363,13 @@ function addSceneCard(initialTitle = '', initialText = '', saved = null) {
       <div>
         <label>Mesin Suara</label>
         <select class="scene-engine-select">
-          <option value="fish" ${engine === 'fish' ? 'selected' : ''}>🐟 Fish Audio Clone (Fasih ID)</option>
+          <option value="fish" ${engine === 'fish' ? 'selected' : ''}>🐟 Fish Audio Clone (ID / EN)</option>
           <option value="ai" ${engine === 'ai' ? 'selected' : ''}>🤖 AI Voice Clone (Colab)</option>
           <option value="free-auto" ${engine === 'free-auto' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Otomatis)</option>
-          <option value="id-ID-ArdiNeural" ${engine === 'id-ID-ArdiNeural' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Ardi - Pria)</option>
-          <option value="id-ID-GadisNeural" ${engine === 'id-ID-GadisNeural' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Gadis - Wanita)</option>
+          <option value="id-ID-ArdiNeural" ${engine === 'id-ID-ArdiNeural' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Ardi - Pria ID)</option>
+          <option value="id-ID-GadisNeural" ${engine === 'id-ID-GadisNeural' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Gadis - Wanita ID)</option>
+          <option value="en-US-GuyNeural" ${engine === 'en-US-GuyNeural' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Guy - Pria US)</option>
+          <option value="en-US-JennyNeural" ${engine === 'en-US-JennyNeural' ? 'selected' : ''}>🔊 Neural Gratis MP3 (Jenny - Wanita US)</option>
         </select>
       </div>
     </div>
@@ -1577,6 +1582,60 @@ $('btnAddScene').addEventListener('click', () => {
   addSceneCard();
   scheduleSaveSettings();
 });
+
+function applyAllScenesSettings(showNotice = true) {
+  const engine = $('scenesDefaultEngine')?.value || '';
+  const profileId = $('scenesDefaultProfile')?.value || '';
+  const cards = Array.from(document.querySelectorAll('#scenesContainer .scene-card'));
+  if (!cards.length) {
+    if (showNotice) showToast('Belum ada adegan untuk di-update.');
+    return;
+  }
+  cards.forEach((card) => {
+    const engSel = card.querySelector('.scene-engine-select');
+    const profSel = card.querySelector('.scene-profile-select');
+    if (engSel && engine) engSel.value = engine;
+    if (profSel && profileId) {
+      profSel.value = profileId;
+      profSel.dataset.savedProfile = profileId;
+    }
+  });
+  scheduleSaveSettings();
+  if (showNotice) {
+    showToast(`✅ Mesin & Profil Suara diterapkan ke semua ${cards.length} adegan!`);
+  }
+}
+
+if ($('btnApplyAllScenes')) {
+  $('btnApplyAllScenes').addEventListener('click', () => applyAllScenesSettings(true));
+}
+if ($('scenesDefaultEngine')) {
+  $('scenesDefaultEngine').addEventListener('change', () => applyAllScenesSettings(true));
+}
+if ($('scenesDefaultProfile')) {
+  $('scenesDefaultProfile').addEventListener('change', () => applyAllScenesSettings(true));
+}
+
+if ($('btnUploadAllScenesDrive')) {
+  $('btnUploadAllScenesDrive').addEventListener('click', async () => {
+    const fid = typeof getSelectedDriveFolderId === 'function' ? getSelectedDriveFolderId('scenes') : '';
+    if (!fid) return showToast('Pilih folder / sub-folder Google Drive dulu di atas.');
+    const buttons = Array.from(document.querySelectorAll('#scenesContainer .scene-upload-drive-btn')).filter((b) => !b.disabled);
+    if (!buttons.length) return showToast('Belum ada audio adegan yang siap diupload (buat audio dulu atau semua sudah terupload).');
+
+    const btn = $('btnUploadAllScenesDrive');
+    btn.disabled = true;
+    btn.textContent = `⏳ Mengupload ${buttons.length} file...`;
+    for (let i = 0; i < buttons.length; i++) {
+      btn.textContent = `⏳ Upload (${i + 1}/${buttons.length})...`;
+      buttons[i].click();
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    btn.disabled = false;
+    btn.textContent = '☁️ Upload Semua ke Drive';
+    showToast(`✅ Perintah upload ${buttons.length} file ke Google Drive dijalankan!`);
+  });
+}
 
 $('btnGenerateAllScenes').addEventListener('click', async () => {
   const cards = Array.from(document.querySelectorAll('#scenesContainer .scene-card')).filter(
@@ -2401,6 +2460,62 @@ async function processSingleStsScene(card) {
 
 if ($('btnAddStsScene')) {
   $('btnAddStsScene').addEventListener('click', () => addStsSceneCard());
+}
+
+function applyAllStsSettings(showNotice = true) {
+  const mode = $('stsDefaultMode')?.value || '';
+  const profileId = $('stsDefaultProfile')?.value || '';
+  const cards = Array.from(document.querySelectorAll('#stsScenesContainer .scene-card'));
+  if (!cards.length) {
+    if (showNotice) showToast('Belum ada adegan STS untuk di-update.');
+    return;
+  }
+  cards.forEach((card) => {
+    const modeSel = card.querySelector('.sts-mode-select');
+    const profSel = card.querySelector('.sts-profile-select');
+    if (modeSel && mode) {
+      modeSel.value = mode;
+      modeSel.dispatchEvent(new Event('change'));
+    }
+    if (profSel && profileId) {
+      profSel.value = profileId;
+      profSel.dataset.savedProfile = profileId;
+    }
+  });
+  if (showNotice) {
+    showToast(`✅ Mode & Profil Suara diterapkan ke semua ${cards.length} adegan STS!`);
+  }
+}
+
+if ($('btnApplyAllSts')) {
+  $('btnApplyAllSts').addEventListener('click', () => applyAllStsSettings(true));
+}
+if ($('stsDefaultMode')) {
+  $('stsDefaultMode').addEventListener('change', () => applyAllStsSettings(true));
+}
+if ($('stsDefaultProfile')) {
+  $('stsDefaultProfile').addEventListener('change', () => applyAllStsSettings(true));
+}
+
+if ($('btnUploadAllStsDrive')) {
+  $('btnUploadAllStsDrive').addEventListener('click', async () => {
+    const fid = getSelectedDriveFolderId('sts');
+    if (!fid) return showToast('Pilih folder / sub-folder Google Drive dulu di atas.');
+    const buttons = Array.from(document.querySelectorAll('#stsScenesContainer .sts-upload-drive-btn')).filter((b) => !b.disabled);
+    if (!buttons.length) return showToast('Belum ada hasil Voice Changer yang siap diupload (proses dulu atau semua sudah terupload).');
+
+    const btn = $('btnUploadAllStsDrive');
+    btn.disabled = true;
+    btn.textContent = `⏳ Mengupload ${buttons.length} file...`;
+    for (let i = 0; i < buttons.length; i++) {
+      btn.textContent = `⏳ Upload (${i + 1}/${buttons.length})...`;
+      buttons[i].click();
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    btn.disabled = false;
+    btn.textContent = '☁️ Upload Semua ke Drive';
+    showToast(`✅ Perintah upload ${buttons.length} file ke Google Drive dijalankan!`);
+  });
 }
 
 if ($('stsBulkUpload')) {
