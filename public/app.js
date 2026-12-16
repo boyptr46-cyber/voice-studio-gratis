@@ -1430,7 +1430,7 @@ async function generateSingleScene(card) {
     }
 
     let driveNote = '';
-    const driveFolderId = $('scenesDriveEpisode')?.value || '';
+    const driveFolderId = typeof getSelectedDriveFolderId === 'function' ? getSelectedDriveFolderId('scenes') : ($('scenesDriveEpisode')?.value || '');
     const autoUpload = Boolean($('scenesAutoUploadDrive')?.checked);
     const targetName = (card.dataset.driveFilename || title).replace(/[^a-zA-Z0-9._-]+/g, '_');
 
@@ -1461,8 +1461,8 @@ async function generateSingleScene(card) {
     const upBtn = outEl.querySelector('.scene-upload-drive-btn');
     if (upBtn) {
       upBtn.addEventListener('click', async () => {
-        const fid = $('scenesDriveEpisode')?.value || '';
-        if (!fid) return showToast('Pilih folder Episode Google Drive dulu di atas.');
+        const fid = typeof getSelectedDriveFolderId === 'function' ? getSelectedDriveFolderId('scenes') : ($('scenesDriveEpisode')?.value || '');
+        if (!fid) return showToast('Pilih folder / sub-folder Google Drive dulu di atas.');
         upBtn.disabled = true;
         upBtn.textContent = '⏳ Upload...';
         try {
@@ -1646,6 +1646,59 @@ async function uploadExportToDrive(folderId, exportFilename, targetFilename) {
   return data;
 }
 
+function getSelectedDriveFolderId(tab = 'scenes') {
+  const subRow = $(tab === 'sts' ? 'stsDriveSubfolderRow' : 'scenesDriveSubfolderRow');
+  const subSel = $(tab === 'sts' ? 'stsDriveSubfolder' : 'scenesDriveSubfolder');
+  const mainSel = $(tab === 'sts' ? 'stsDriveEpisode' : 'scenesDriveEpisode');
+  if (subRow && !subRow.classList.contains('hidden') && subSel && subSel.value) {
+    return subSel.value;
+  }
+  return mainSel ? mainSel.value : '';
+}
+
+function getDriveSubfolders(parentId) {
+  if (!parentId) return [];
+  return (driveState.episodes || []).filter((ep) => {
+    const depth = typeof ep.depth === 'number' ? ep.depth : (ep.parentId ? 1 : 0);
+    return depth > 0 && (ep.rootParentId === parentId || ep.parentId === parentId);
+  });
+}
+
+function syncDriveSubfolders(parentId, preferredSubId = '') {
+  const subs = getDriveSubfolders(parentId);
+  const parentObj = (driveState.episodes || []).find((ep) => ep.id === parentId);
+  const parentLabel = parentObj ? (parentObj.shortName || parentObj.name) : 'Folder Ini';
+
+  const pairs = [
+    { row: $('scenesDriveSubfolderRow'), sel: $('scenesDriveSubfolder') },
+    { row: $('stsDriveSubfolderRow'), sel: $('stsDriveSubfolder') }
+  ];
+
+  if (!parentId || !subs.length) {
+    pairs.forEach(({ row, sel }) => {
+      if (row) row.classList.add('hidden');
+      if (sel) sel.innerHTML = '<option value="">-- Pilih Sub-Folder / Episode --</option>';
+    });
+    return;
+  }
+
+  const subOpts = [
+    ...subs.map((sub) => `<option value="${escapeHtml(sub.id)}">📂 ${escapeHtml(sub.subPath || sub.shortName || sub.name)}</option>`),
+    `<option value="${escapeHtml(parentId)}">📁 (Langsung di dalam ${escapeHtml(parentLabel)})</option>`
+  ].join('');
+
+  const validValues = new Set([...subs.map((s) => s.id), parentId]);
+  const chosenVal = preferredSubId && validValues.has(preferredSubId) ? preferredSubId : subs[0].id;
+
+  pairs.forEach(({ row, sel }) => {
+    if (row) row.classList.remove('hidden');
+    if (sel) {
+      sel.innerHTML = subOpts;
+      sel.value = chosenVal;
+    }
+  });
+}
+
 async function loadDriveEpisodes(showNotice = false) {
   const selScenes = $('scenesDriveEpisode');
   const selSts = $('stsDriveEpisode');
@@ -1655,27 +1708,50 @@ async function loadDriveEpisodes(showNotice = false) {
     const res = await fetch('/api/drive/episodes');
     const data = await res.json();
     if (!res.ok) {
-      if (showNotice) showToast(data.error || 'Gagal memuat folder Episode dari Drive.');
+      if (showNotice) showToast(data.error || 'Gagal memuat folder dari Drive.');
       return;
     }
     driveState.episodes = data.episodes || [];
-    const prevVal = selScenes?.value || selSts?.value || '';
+    const topFolders = driveState.episodes.filter((ep) => {
+      const depth = typeof ep.depth === 'number' ? ep.depth : (ep.parentId ? 1 : 0);
+      return depth === 0;
+    });
+    const listToShow = topFolders.length ? topFolders : driveState.episodes;
+
+    const prevMain = selScenes?.value || selSts?.value || '';
+    const prevSub = $('scenesDriveSubfolder')?.value || $('stsDriveSubfolder')?.value || '';
+
     const opts = [
-      '<option value="">-- Pilih Episode Google Drive --</option>',
-      ...driveState.episodes.map((ep) => `<option value="${escapeHtml(ep.id)}">${escapeHtml(ep.name)}</option>`)
+      '<option value="">-- Pilih Folder / Judul Google Drive --</option>',
+      ...listToShow.map((ep) => {
+        const subCount = getDriveSubfolders(ep.id).length;
+        const baseName = ep.shortName || ep.name;
+        const label = subCount > 0 ? `📁 ${baseName} (${subCount} sub)` : baseName;
+        return `<option value="${escapeHtml(ep.id)}">${escapeHtml(label)}</option>`;
+      })
     ].join('');
+
+    const validMainIds = new Set(listToShow.map((ep) => ep.id));
+    const chosenMain = prevMain && validMainIds.has(prevMain)
+      ? prevMain
+      : (listToShow.length ? listToShow[0].id : '');
 
     if (selScenes) {
       selScenes.innerHTML = opts;
-      if (prevVal) selScenes.value = prevVal;
-      else if (driveState.episodes.length) selScenes.value = driveState.episodes[0].id;
+      selScenes.value = chosenMain;
     }
     if (selSts) {
       selSts.innerHTML = opts;
-      if (prevVal) selSts.value = prevVal;
-      else if (driveState.episodes.length) selSts.value = driveState.episodes[0].id;
+      selSts.value = chosenMain;
     }
-    if (showNotice) showToast(`✅ Ditemukan ${driveState.episodes.length} folder Episode di Drive!`);
+
+    syncDriveSubfolders(chosenMain, prevSub);
+
+    if (showNotice) {
+      const subTotal = driveState.episodes.length - listToShow.length;
+      const subInfo = subTotal > 0 ? ` & ${subTotal} sub-folder` : '';
+      showToast(`✅ Ditemukan ${listToShow.length} folder${subInfo} di Drive!`);
+    }
   } catch (err) {
     if (showNotice) showToast(`Gagal akses Drive: ${err.message}`);
   }
@@ -1739,9 +1815,20 @@ if ($('btnSaveDrive')) {
 if ($('scenesDriveEpisode') && $('stsDriveEpisode')) {
   $('scenesDriveEpisode').addEventListener('change', (e) => {
     $('stsDriveEpisode').value = e.target.value;
+    syncDriveSubfolders(e.target.value);
   });
   $('stsDriveEpisode').addEventListener('change', (e) => {
     $('scenesDriveEpisode').value = e.target.value;
+    syncDriveSubfolders(e.target.value);
+  });
+}
+
+if ($('scenesDriveSubfolder') && $('stsDriveSubfolder')) {
+  $('scenesDriveSubfolder').addEventListener('change', (e) => {
+    $('stsDriveSubfolder').value = e.target.value;
+  });
+  $('stsDriveSubfolder').addEventListener('change', (e) => {
+    $('scenesDriveSubfolder').value = e.target.value;
   });
 }
 
@@ -1754,8 +1841,8 @@ if ($('btnRefreshStsDrive')) {
 
 if ($('btnLoadDriveScenes')) {
   $('btnLoadDriveScenes').addEventListener('click', async () => {
-    const folderId = $('scenesDriveEpisode').value;
-    if (!folderId) return showToast('Pilih folder Episode Google Drive terlebih dahulu.');
+    const folderId = getSelectedDriveFolderId('scenes');
+    if (!folderId) return showToast('Pilih folder / sub-folder Google Drive terlebih dahulu.');
     const btn = $('btnLoadDriveScenes');
     btn.disabled = true;
     btn.textContent = '⏳ Mengambil...';
@@ -2166,7 +2253,7 @@ async function processSingleStsScene(card) {
     }
 
     let driveNote = '';
-    const driveFolderId = $('stsDriveEpisode')?.value || '';
+    const driveFolderId = getSelectedDriveFolderId('sts');
     const autoUpload = Boolean($('stsAutoUploadDrive')?.checked);
     const targetName = (card.dataset.driveFilename || title).replace(/[^a-zA-Z0-9._-]+/g, '_');
 
@@ -2199,8 +2286,8 @@ async function processSingleStsScene(card) {
     const upBtn = outEl.querySelector('.sts-upload-drive-btn');
     if (upBtn) {
       upBtn.addEventListener('click', async () => {
-        const fid = $('stsDriveEpisode')?.value || '';
-        if (!fid) return showToast('Pilih folder Episode Google Drive dulu di atas.');
+        const fid = getSelectedDriveFolderId('sts');
+        if (!fid) return showToast('Pilih folder / sub-folder Google Drive dulu di atas.');
         upBtn.disabled = true;
         upBtn.textContent = '⏳ Upload...';
         try {
@@ -2249,8 +2336,8 @@ if ($('stsBulkUpload')) {
 
 if ($('btnLoadStsDriveMedia')) {
   $('btnLoadStsDriveMedia').addEventListener('click', async () => {
-    const folderId = $('stsDriveEpisode').value;
-    if (!folderId) return showToast('Pilih folder Episode Google Drive terlebih dahulu.');
+    const folderId = getSelectedDriveFolderId('sts');
+    if (!folderId) return showToast('Pilih folder / sub-folder Google Drive terlebih dahulu.');
     const btn = $('btnLoadStsDriveMedia');
     btn.disabled = true;
     btn.textContent = '⏳ Mengambil dari Drive...';

@@ -32,17 +32,51 @@ function doGet(e) {
 
     if (action === 'episodes') {
       const root = DriveApp.getFolderById(ROOT_FOLDER_ID);
-      const folders = root.getFolders();
       const list = [];
-      while (folders.hasNext()) {
-        const f = folders.next();
-        list.push({
-          id: f.getId(),
-          name: f.getName(),
-          updatedAt: f.getLastUpdated().toISOString()
-        });
+      const MAX_DEPTH = 3;
+      const MAX_FOLDERS = 200;
+
+      function scanFolder(folder, depth, parentId, rootParentId, pathPrefix, subPrefix) {
+        if (depth > MAX_DEPTH || list.length >= MAX_FOLDERS) return 0;
+        const it = folder.getFolders();
+        const children = [];
+        while (it.hasNext() && list.length + children.length < MAX_FOLDERS) {
+          children.push(it.next());
+        }
+        children.sort((a, b) => b.getName().localeCompare(a.getName(), undefined, { numeric: true }));
+
+        let totalCount = 0;
+        for (let i = 0; i < children.length; i++) {
+          if (list.length >= MAX_FOLDERS) break;
+          const f = children[i];
+          const fid = f.getId();
+          const fname = f.getName();
+          const fullPath = pathPrefix ? (pathPrefix + ' / ' + fname) : fname;
+          const subPath = depth === 0 ? '' : (subPrefix ? (subPrefix + ' / ' + fname) : fname);
+          const topId = depth === 0 ? fid : rootParentId;
+
+          const entry = {
+            id: fid,
+            name: fullPath,
+            shortName: fname,
+            parentId: parentId,
+            rootParentId: topId,
+            subPath: subPath,
+            depth: depth,
+            childCount: 0,
+            updatedAt: f.getLastUpdated().toISOString()
+          };
+          list.push(entry);
+          totalCount++;
+
+          const nestedCount = scanFolder(f, depth + 1, fid, topId, fullPath, subPath);
+          entry.childCount = nestedCount;
+          totalCount += nestedCount;
+        }
+        return totalCount;
       }
-      list.sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
+
+      scanFolder(root, 0, null, null, '', '');
       return jsonOut({ ok: true, episodes: list });
     }
 
