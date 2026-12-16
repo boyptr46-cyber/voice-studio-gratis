@@ -598,9 +598,39 @@ async function ensureFishVoiceId(profile, profiles) {
   return voiceId;
 }
 
-// Fish Audio API (Fasih Bahasa Indonesia + Instant Voice Cloning, mendukung s3-pro-free Rp 0)
+function detectFishLanguage(text, requestedLang = 'auto') {
+  const req = String(requestedLang || 'auto').trim().toLowerCase();
+  if (req && req !== 'auto') return req;
+  const words = String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!words.length) return 'id';
+  const enSet = new Set([
+    'the', 'and', 'of', 'to', 'in', 'is', 'that', 'it', 'for', 'with', 'as', 'was',
+    'on', 'are', 'be', 'this', 'from', 'or', 'have', 'by', 'not', 'but', 'what',
+    'all', 'were', 'when', 'we', 'there', 'can', 'an', 'your', 'which', 'their',
+    'if', 'will', 'each', 'about', 'how', 'them', 'then', 'only', 'into', 'between'
+  ]);
+  const idSet = new Set([
+    'yang', 'dan', 'di', 'ke', 'dari', 'untuk', 'dengan', 'ini', 'itu', 'tidak',
+    'adalah', 'pada', 'saya', 'kamu', 'anda', 'kita', 'kami', 'mereka', 'bisa',
+    'akan', 'sudah', 'belum', 'juga', 'atau', 'karena', 'sebagai', 'dalam', 'ada',
+    'oleh', 'saat', 'ketika', 'agar', 'tetapi', 'namun', 'lebih', 'sangat', 'bahwa'
+  ]);
+  let enScore = 0;
+  let idScore = 0;
+  for (const w of words) {
+    if (enSet.has(w)) enScore++;
+    if (idSet.has(w)) idScore++;
+  }
+  return enScore > idScore ? 'en' : 'id';
+}
+
+// Fish Audio API (Multi-bahasa ID/EN + Instant Voice Cloning, mendukung s3-pro-free Rp 0)
 app.post('/api/fish/narrate', async (req, res) => {
-  const { profileId, text, preview = true, sceneTitle = '', rate = 1.0 } = req.body || {};
+  const { profileId, text, preview = true, sceneTitle = '', rate = 1.0, language = 'auto' } = req.body || {};
   if (!text || !text.trim()) {
     return res.status(400).json({ error: 'Teks narasi tidak boleh kosong.' });
   }
@@ -619,26 +649,41 @@ app.post('/api/fish/narrate', async (req, res) => {
     const chunks = splitTextForEdgeTts(text.trim(), 1200);
     const mp3Buffers = [];
     const safeSpeed = Math.max(0.5, Math.min(2.0, Number(rate) || 1.0));
+    const resolvedLang = detectFishLanguage(text, language);
+    let activeModel = fishModel || 's3-pro-free';
 
     for (const chunk of chunks) {
       const bodyObj = {
         text: chunk,
         format: 'mp3',
         mp3_bitrate: 128,
-        language: 'id',
+        language: resolvedLang,
         prosody: { speed: safeSpeed, volume: 0 }
       };
       if (referenceId) bodyObj.reference_id = referenceId;
 
-      const fishRes = await fetch('https://api.fish.audio/v1/tts', {
+      let fishRes = await fetch('https://api.fish.audio/v1/tts', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${fishApiKey}`,
           'Content-Type': 'application/json',
-          model: fishModel || 's3-pro-free'
+          model: activeModel
         },
         body: JSON.stringify(bodyObj)
       });
+
+      if (fishRes.status === 402 && activeModel !== 's2.1-pro-free') {
+        activeModel = 's2.1-pro-free';
+        fishRes = await fetch('https://api.fish.audio/v1/tts', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${fishApiKey}`,
+            'Content-Type': 'application/json',
+            model: activeModel
+          },
+          body: JSON.stringify(bodyObj)
+        });
+      }
 
       if (!fishRes.ok) {
         const errText = await fishRes.text();
@@ -745,6 +790,7 @@ app.post('/api/fish/sts', uploadMemory.single('audio'), async (req, res) => {
     const chunks = splitTextForEdgeTts(transcript, 1200);
     const mp3Buffers = [];
     const safeSpeed = Math.max(0.5, Math.min(2.0, rate));
+    const resolvedLang = detectFishLanguage(transcript, req.body.language || 'auto');
     let activeModel = fishModel || 's3-pro-free';
 
     for (const chunk of chunks) {
@@ -752,7 +798,7 @@ app.post('/api/fish/sts', uploadMemory.single('audio'), async (req, res) => {
         text: chunk,
         format: 'mp3',
         mp3_bitrate: 128,
-        language: 'id',
+        language: resolvedLang,
         prosody: { speed: safeSpeed, volume: 0 }
       };
       if (referenceId) bodyObj.reference_id = referenceId;

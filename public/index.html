@@ -116,23 +116,38 @@
 
             <div class="form-row two-col">
               <div>
-                <label for="narratorProfile">Profil Suara Referensi</label>
+                <label for="narratorProfile">Profil Suara Referensi (Dipakai Fish / AI Clone)</label>
                 <select id="narratorProfile"></select>
               </div>
               <div>
-                <label for="neuralVoiceSelect">Suara Neural Gratis (Audio MP3)</label>
-                <select id="neuralVoiceSelect">
-                  <option value="">Otomatis (Sesuai Pitch Profil)</option>
-                  <option value="id-ID-ArdiNeural">Ardi — Pria Indonesia (Natural)</option>
-                  <option value="id-ID-GadisNeural">Gadis — Wanita Indonesia (Natural)</option>
+                <label for="narrationLang">Bahasa Naskah (Fish / AI)</label>
+                <select id="narrationLang">
+                  <option value="auto" selected>🌐 Otomatis (Deteksi ID / English US)</option>
+                  <option value="id">🇮🇩 Bahasa Indonesia (ID)</option>
+                  <option value="en">🇺🇸 English (US)</option>
                 </select>
               </div>
             </div>
 
-            <div class="form-row">
-              <label for="browserVoiceSelect">Suara Sistem HP (Fallback Browser)</label>
-              <select id="browserVoiceSelect"></select>
-            </div>
+            <details class="form-row" style="margin-bottom: 12px;">
+              <summary style="cursor: pointer; font-size: 0.85rem; color: var(--muted);">⚙️ Opsi Suara Gratis / Browser (Opsional — tidak dipakai saat Fish Clone)</summary>
+              <div class="form-row two-col" style="margin-top: 10px; margin-bottom: 0;">
+                <div>
+                  <label for="neuralVoiceSelect">Suara Neural Gratis (Audio MP3)</label>
+                  <select id="neuralVoiceSelect">
+                    <option value="">Otomatis (Sesuai Pitch Profil)</option>
+                    <option value="id-ID-ArdiNeural">Ardi — Pria Indonesia (Natural)</option>
+                    <option value="id-ID-GadisNeural">Gadis — Wanita Indonesia (Natural)</option>
+                    <option value="en-US-GuyNeural">Guy — Pria English (US)</option>
+                    <option value="en-US-JennyNeural">Jenny — Wanita English (US)</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="browserVoiceSelect">Suara Sistem HP/PC (Tombol Browser)</label>
+                  <select id="browserVoiceSelect"></select>
+                </div>
+              </div>
+            </details>
 
             <div class="form-row">
               <div class="label-between" style="flex-wrap: wrap; gap: 8px; margin-bottom: 6px;">
@@ -159,12 +174,13 @@
             </div>
 
             <div class="action-row">
-              <button id="btnNarrateFish" class="btn btn-primary">🐟 Preview Fish Clone (Fasih ID)</button>
+              <button id="btnNarrateFish" class="btn btn-primary">🐟 Preview Fish Clone (ID / EN)</button>
+              <button id="btnAutoSplitToScenes" class="btn btn-accent" type="button" title="Bagi naskah panjang otomatis per bagian ke Tab 3 Multi-Adegan">✂️ Bagi Otomatis ke Multi-Adegan (1 Klik)</button>
               <button id="btnSpeakFreeServer" class="btn btn-outline">🔊 Preview Narasi MP3 Gratis</button>
               <button id="btnSpeakBrowser" class="btn btn-outline">▶ Browser</button>
               <button id="btnPauseSpeak" class="btn btn-outline" disabled>⏸ Jeda</button>
               <button id="btnStopSpeak" class="btn btn-secondary">■ Stop</button>
-              <button id="btnNarrateAI" class="btn btn-accent">🤖 Preview AI Clone (Colab)</button>
+              <button id="btnNarrateAI" class="btn btn-outline">🤖 Preview AI Clone (Colab)</button>
             </div>
 
             <div id="narrationProgressBox" class="progress-box hidden">

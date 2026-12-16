@@ -804,9 +804,92 @@ $('btnStopSpeak').addEventListener('click', () => {
 
 updateNarrationStats();
 
+function splitLongScriptIntoParts(text, targetWords = 320) {
+  const clean = String(text || '').replace(/\r\n/g, '\n').trim();
+  if (!clean) return [];
+  const paragraphs = clean.split(/\n\s*\n+/).map((p) => p.trim()).filter(Boolean);
+  const units = [];
+
+  for (const para of paragraphs) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (words.length <= targetWords * 1.25) {
+      units.push(para);
+    } else {
+      // Pecah paragraf yang sangat panjang per kalimat agar tidak terpotong di tengah kalimat
+      const sentences = para.match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g) || [para];
+      let buf = '';
+      let bufWords = 0;
+      for (const s of sentences) {
+        const sw = s.trim().split(/\s+/).filter(Boolean).length;
+        if (bufWords > 0 && bufWords + sw > targetWords) {
+          units.push(buf.trim());
+          buf = s;
+          bufWords = sw;
+        } else {
+          buf += (buf ? ' ' : '') + s.trim();
+          bufWords += sw;
+        }
+      }
+      if (buf.trim()) units.push(buf.trim());
+    }
+  }
+
+  const parts = [];
+  let current = '';
+  let currentWords = 0;
+  for (const unit of units) {
+    const uw = unit.split(/\s+/).filter(Boolean).length;
+    if (currentWords > 0 && currentWords + uw > targetWords) {
+      parts.push(current.trim());
+      current = unit;
+      currentWords = uw;
+    } else {
+      current += (current ? '\n\n' : '') + unit;
+      currentWords += uw;
+    }
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
+if ($('btnAutoSplitToScenes')) {
+  $('btnAutoSplitToScenes').addEventListener('click', () => {
+    const text = ($('narrationText')?.value || '').trim();
+    if (!text) return showToast('Masukkan teks naskah terlebih dahulu.');
+    const parts = splitLongScriptIntoParts(text, 320);
+    if (!parts.length) return showToast('Naskah kosong.');
+
+    const selectedProfile = $('narratorProfile')?.value || state.profiles[0]?.id || '';
+    const selectedPitch = Number($('ttsPitch')?.value) || 1.0;
+    const selectedRate = Number($('ttsRate')?.value) || 1.0;
+    const defaultEngine = state.fishConfigured ? 'fish' : 'free-auto';
+
+    $('scenesContainer').innerHTML = '';
+    scenesState.counter = 0;
+    parts.forEach((partText, idx) => {
+      const num = String(idx + 1).padStart(2, '0');
+      const title = `Bagian ${num}`;
+      addSceneCard(title, partText, {
+        title,
+        text: partText,
+        profileId: selectedProfile,
+        engine: defaultEngine,
+        pitch: selectedPitch,
+        rate: selectedRate
+      });
+    });
+
+    scheduleSaveSettings();
+    const scenesTabBtn = document.querySelector('.tab-btn[data-tab="scenes"]');
+    if (scenesTabBtn) scenesTabBtn.click();
+    showToast(`✅ Naskah dibagi otomatis jadi ${parts.length} bagian! Klik "⚡ Buat Semua Adegan" untuk proses 1 klik.`);
+  });
+}
+
 if ($('btnNarrateFish')) {
   $('btnNarrateFish').addEventListener('click', async () => {
     const profileId = $('narratorProfile').value;
+    const language = $('narrationLang')?.value || 'auto';
     const text = $('narrationText').value.trim();
     const box = $('aiNarrateResult');
     const btn = $('btnNarrateFish');
@@ -815,7 +898,8 @@ if ($('btnNarrateFish')) {
     btn.disabled = true;
     btn.textContent = '⏳ Memproses Fish Clone...';
     box.classList.remove('hidden');
-    box.innerHTML = '⏳ Sedang memproses kloning suara via Fish Audio API (Bahasa Indonesia)...';
+    const langLabel = language === 'en' ? 'English US' : language === 'id' ? 'Bahasa Indonesia' : 'Deteksi Otomatis ID/EN';
+    box.innerHTML = `⏳ Sedang memproses kloning suara via Fish Audio API (${langLabel})... Mohon tunggu untuk naskah panjang.`;
 
     try {
       const res = await fetch('/api/fish/narrate', {
@@ -824,6 +908,7 @@ if ($('btnNarrateFish')) {
         body: JSON.stringify({
           profileId,
           text,
+          language,
           rate: Number($('ttsRate').value) || 1.0,
           preview: true
         })
@@ -845,13 +930,14 @@ if ($('btnNarrateFish')) {
       box.innerHTML = `Gagal memproses: ${escapeHtml(err.message)}`;
     } finally {
       btn.disabled = false;
-      btn.textContent = '🐟 Preview Fish Clone (Fasih ID)';
+      btn.textContent = '🐟 Preview Fish Clone (ID / EN)';
     }
   });
 }
 
 $('btnNarrateAI').addEventListener('click', async () => {
   const profileId = $('narratorProfile').value;
+  const language = $('narrationLang')?.value || 'auto';
   const text = $('narrationText').value.trim();
   const box = $('aiNarrateResult');
   const btn = $('btnNarrateAI');
@@ -869,7 +955,7 @@ $('btnNarrateAI').addEventListener('click', async () => {
       body: JSON.stringify({
         profileId,
         text,
-        language: 'id',
+        language: language === 'auto' ? 'id' : language,
         rate: Number($('ttsRate').value) || 1.0,
         pitch: Number($('ttsPitch').value) || 1.0,
         preview: true
