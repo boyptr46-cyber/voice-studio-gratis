@@ -1074,6 +1074,85 @@ app.post('/api/ai/cover', uploadMemory.single('song'), async (req, res) => {
   }
 });
 
+// 1-Klik Update Aplikasi langsung dari GitHub (aman — semua data ada di ~/.tenzu-voice-data)
+const { execFile } = require('child_process');
+
+function execPromise(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { cwd: __dirname, timeout: 120000, ...opts }, (err, stdout, stderr) => {
+      if (err) {
+        const detail = (stderr || stdout || err.message || '').trim();
+        return reject(new Error(detail));
+      }
+      resolve({ stdout: String(stdout || '').trim(), stderr: String(stderr || '').trim() });
+    });
+  });
+}
+
+app.get('/api/system/version', async (req, res) => {
+  try {
+    const { stdout: head } = await execPromise('git', ['rev-parse', '--short', 'HEAD']);
+    const { stdout: msg } = await execPromise('git', ['log', '-1', '--pretty=%s']);
+    res.json({ ok: true, commit: head, message: msg });
+  } catch (err) {
+    res.json({ ok: false, commit: 'unknown', error: err.message });
+  }
+});
+
+app.post('/api/system/update', async (req, res) => {
+  if (!fs.existsSync(path.join(__dirname, '.git'))) {
+    return res.status(400).json({
+      error: 'Folder aplikasi ini bukan repository Git (.git tidak ditemukan). Jalankan via git clone atau RUN.bat.'
+    });
+  }
+
+  try {
+    const { stdout: oldHead } = await execPromise('git', ['rev-parse', '--short', 'HEAD']);
+    await execPromise('git', ['fetch', 'origin', 'main']);
+    const { stdout: remoteHead } = await execPromise('git', ['rev-parse', '--short', 'origin/main']);
+
+    if (oldHead === remoteHead) {
+      const { stdout: msg } = await execPromise('git', ['log', '-1', '--pretty=%s']);
+      return res.json({
+        ok: true,
+        updated: false,
+        oldHead,
+        newHead: remoteHead,
+        commitMsg: msg,
+        needsRestart: false
+      });
+    }
+
+    const { stdout: changedFilesRaw } = await execPromise('git', ['diff', '--name-only', oldHead, 'origin/main']);
+    const changedFiles = changedFilesRaw ? changedFilesRaw.split(/\r?\n/).filter(Boolean) : [];
+    const pkgChanged = changedFiles.includes('package.json') || changedFiles.includes('package-lock.json');
+    const serverChanged = changedFiles.includes('server.js');
+
+    await execPromise('git', ['reset', '--hard', 'origin/main']);
+    const { stdout: newHead } = await execPromise('git', ['rev-parse', '--short', 'HEAD']);
+    const { stdout: commitMsg } = await execPromise('git', ['log', '-1', '--pretty=%s']);
+
+    if (pkgChanged) {
+      const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+      await execPromise(npmBin, ['install', '--no-audit', '--no-fund'], { shell: process.platform === 'win32' });
+    }
+
+    res.json({
+      ok: true,
+      updated: true,
+      oldHead,
+      newHead,
+      commitMsg,
+      changedFiles,
+      needsRestart: serverChanged
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: `Gagal update dari GitHub: ${err.message}`
+    });
+  }
+});
+
 app.listen(PORT, () => {
   console.log(`🎙️ Voice & Music Studio (Gratis) berjalan di http://localhost:${PORT}`);
   if (aiWorkerUrl) {

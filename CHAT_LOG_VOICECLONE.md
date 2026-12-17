@@ -43,13 +43,18 @@
   - Mendukung **Folder Judul + Sub-Folder bertingkat hingga 3 level** (contoh: `video / Video YouTube / How 1 Ship Carries 24,000 Containers`, sekaligus `Episode 2`, `Episode 3`, `Episode 4`).
   - Dropdown sub-folder di Tab 3 & Tab 4 muncul otomatis saat folder yang dipilih memiliki sub-folder.
 
-### 4. Launcher PC Windows (Auto-Update)
+### 4. Launcher PC Windows & Tombol Update GitHub Langsung di Aplikasi
 - **`RUN.bat` & `UPDATE.bat`:**
   - Klik 2x `RUN.bat` di Windows PC otomatis cek Node.js, clone jika belum ada, **auto-sync & self-update dari GitHub**, `npm install`, menyalakan server, dan langsung membuka `http://localhost:3456` di browser.
+- **Tombol `🔄 Update GitHub` Langsung di Header Aplikasi (17 Des 2026):**
+  - Endpoint `GET /api/system/version` & `POST /api/system/update` di `server.js` (otomatis `git fetch origin main` + `git reset --hard origin/main` + `npm install` bila `package.json` berubah).
+  - Tombol **`🔄 Update GitHub`** di header kanan atas (`index.html` & `app.js`): 1 klik langsung tarik update terbaru dari GitHub dan reload tampilan tanpa buka terminal/Termux (aman karena semua data suara & pengaturan ada di `~/.tenzu-voice-data`).
 
 ---
 
 ## Riwayat Commit Terbaru
+- `17 Des 2026` — `Add 1-click Update GitHub button in app header (/api/system/update)`
+- `da022f2` — `docs: add CHAT_LOG_VOICECLONE.md with full Clone Voice by Tenzu summary`
 - `ca61463` — `docs: add CHAT_LOG.md summary for Episode 4 and Fish Audio automation`
 - `798f21b` — `Add global Mesin Suara / Profil Suara, Update All Adegan, and Upload Semua ke Drive in Tab 3 & Tab 4`
 - `9854df4` — `Add Auto/ID/EN language support for Fish Audio, cleaner Tab 2 UI, and 1-click auto-split to Multi-Adegan`

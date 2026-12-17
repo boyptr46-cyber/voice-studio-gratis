@@ -2624,6 +2624,36 @@ if ($('btnRunAllStsScenes')) {
   });
 }
 
+if ($('btnUpdateAppGithub')) {
+  $('btnUpdateAppGithub').addEventListener('click', async () => {
+    const btn = $('btnUpdateAppGithub');
+    btn.disabled = true;
+    btn.textContent = '⏳ Cek GitHub...';
+    try {
+      const res = await fetch('/api/system/update', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Gagal update dari GitHub.');
+        return;
+      }
+      if (!data.updated) {
+        showToast(`✅ Aplikasi sudah versi terbaru (${data.newHead})!`);
+        return;
+      }
+      const extra = data.needsRestart
+        ? ' (Server.js ikut berubah — jika perlu, restart RUN.bat / Termux).'
+        : '';
+      showToast(`✅ Update berhasil (${data.oldHead} → ${data.newHead})! Memuat ulang...${extra}`);
+      setTimeout(() => window.location.reload(), 1600);
+    } catch (err) {
+      showToast(`Gagal update dari GitHub: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔄 Update GitHub';
+    }
+  });
+}
+
 // Init
 drawIdleWaveform();
 checkAutoConnectWorkerFromUrl().then(() => checkHealth()).then(() => initDriveSync());
